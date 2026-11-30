@@ -861,6 +861,9 @@
   .sc-ask textarea::placeholder { color: var(--faint); }
   .sc-send { width: 30px; height: 30px; flex: none; border-radius: 50%; background: var(--accent); color: #fff; }
   .sc-send:disabled { opacity: .45; }
+  .sc-stop { width: 30px; height: 30px; flex: none; border-radius: 50%; background: var(--surface); color: var(--text); border: 1px solid var(--line); }
+  .sc-stop:disabled { opacity: .45; }
+  .sc-detail .queue { margin: 0 0 8px; max-width: none; }
   .sc-note { font-size: 12px; color: var(--muted); padding: 0 4px; }
   .sc-hint { padding: 0 4px 4px; }
   .sc-detail { display: flex; flex-direction: column; gap: 8px; padding: 0 10px 10px; }

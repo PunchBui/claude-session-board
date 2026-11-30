@@ -1558,7 +1558,7 @@ function resyncSlash(id) {
   if (box && dock) syncSlash(id, dock, box)
 }
 
-function renderQueue(c) {
+function renderQueue(c, after = resync) {
   const queue = c.queue ?? { items: [], paused: false }
   if (!queue.items.length) return null
   const wrap = el('div', 'queue')
@@ -1566,7 +1566,7 @@ function renderQueue(c) {
   head.append(text(queue.paused ? `Queue paused (${queue.items.length}) after a failed or stopped run` : `Queued (${queue.items.length}) · sent in order when the session is idle`))
   if (queue.paused) {
     const resume = el('button', 'btn', 'Resume')
-    resume.onclick = () => postJson('/api/queue/resume', { id: c.id }).then(resync)
+    resume.onclick = () => postJson('/api/queue/resume', { id: c.id }).then(after)
     head.append(resume)
   }
   wrap.append(head)
@@ -1579,14 +1579,14 @@ function renderQueue(c) {
       row.hidden = true
       const result = await postJson('/api/queue/remove', { id: c.id, qid: item.qid })
       if (!result.ok) row.hidden = false
-      resync()
+      after()
     }
     const force = el('button', 'btn', 'Send now')
     force.title = c.run?.state === 'running' ? 'Interrupt the running prompt and send this message now' : 'Send this message now, even if the session looks busy in the desktop app'
     force.onclick = async () => {
       const result = await postJson('/api/queue/force', { id: c.id, qid: item.qid })
       if (!result.ok) toast({ id: 'force-send', title: 'Could not send now', kind: 'finished', message: result.data?.error ?? 'Could not send' })
-      resync()
+      after()
     }
     const { text: body, files } = splitAttachments(item.prompt)
     const content = el('div', 't')
@@ -5263,7 +5263,7 @@ function loopsBody(loops, showSession) {
 
 const SIDE_PENDING_MS = 120_000
 
-function sideComposer(key, { placeholder, label, onSend, busy = false }) {
+function sideComposer(key, { placeholder, label, onSend, busy = false, onStop = null, stopping = false }) {
   const sc = state.sideChats
   const wrap = el('div', 'sc-compose')
   const box = el('div', 'sc-ask')
@@ -5287,7 +5287,16 @@ function sideComposer(key, { placeholder, label, onSend, busy = false }) {
   send.disabled = busy
   send.append(icon('arrow-up', { size: 16 }))
   send.onclick = () => onSend(area.value.trim())
-  box.append(area, send)
+  if (onStop) {
+    const stop = el('button', 'icon-only sc-stop')
+    stop.type = 'button'
+    stop.title = stopping ? 'Stopping…' : 'Stop the running reply'
+    stop.setAttribute('aria-label', 'Stop the running reply')
+    stop.disabled = stopping
+    stop.append(icon('square', { size: 12, fill: true }))
+    stop.onclick = onStop
+    box.append(area, stop, send)
+  } else box.append(area, send)
   wrap.append(box)
   const note = sc.notes.get(key)
   if (note) wrap.append(el('div', 'sc-note', note))
@@ -5344,6 +5353,19 @@ async function sendSideReply(r, prompt) {
   sideBurst()
 }
 
+async function refreshSideChat(id) {
+  state.sideChats.fetched.delete(id)
+  await loadSideChat(id)
+  loadSideChats()
+}
+
+async function stopSideChat(r) {
+  const result = await postJson('/api/prompt/stop', { id: r.id })
+  if (!result.ok) state.sideChats.notes.set(`reply:${r.id}`, result.data.error ?? 'Could not stop')
+  await refreshSideChat(r.id)
+  sideBurst()
+}
+
 async function closeSideChat(r, closed) {
   const result = await postJson('/api/side-chats/close', { id: r.id, closed })
   if (!result.ok) state.sideChats.notes.set(`reply:${r.id}`, result.data.error ?? 'Could not update the side chat')
@@ -5379,12 +5401,22 @@ function sideChatDetail(r, showParent) {
     }
     if (!messages.length && !waiting && !working && !asks && card.run?.state !== 'running') log.append(el('div', 'tp-note', 'No messages yet.'))
     if (['failed', 'stalled'].includes(card.run?.state) && card.run.error) log.append(el('div', 'sc-error', card.run.error))
-    const queued = card.queue?.items.length ?? 0
-    if (queued) log.append(el('div', 'tp-note', `${queued} queued ${queued === 1 ? 'message' : 'messages'}: ${queued === 1 ? 'it runs' : 'they run'} when this reply finishes.`))
   }
   box.append(log)
+  const queue = card ? renderQueue({ ...card, id: r.id }, () => refreshSideChat(r.id)) : null
+  if (queue) box.append(queue)
   if (asks) box.append(asks)
-  if (!r.closed) box.append(sideComposer(`reply:${r.id}`, { placeholder: 'Reply in this side chat…', label: 'Send in this side chat', onSend: (prompt) => sendSideReply(r, prompt) }))
+  const running = card?.run?.state === 'running'
+  const queued = (card?.queue?.items.length ?? 0) > 0
+  if (!r.closed) {
+    box.append(sideComposer(`reply:${r.id}`, {
+      placeholder: running || queued ? 'Add a message to the queue…' : 'Reply in this side chat…',
+      label: running || queued ? 'Add to the queue' : 'Send in this side chat',
+      onSend: (prompt) => sendSideReply(r, prompt),
+      onStop: running ? () => stopSideChat(r) : null,
+      stopping: Boolean(card?.run?.stopRequested),
+    }))
+  }
   const actions = el('div', 'sc-actions')
   const toggle = el('button', 'btn', r.closed ? 'Reopen' : 'Close')
   toggle.title = r.closed ? 'Move it back to Open' : 'Move it to Closed. Nothing is deleted.'
