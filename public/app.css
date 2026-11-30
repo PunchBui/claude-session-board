@@ -351,6 +351,8 @@
   .mr-ci.failed { color: var(--danger); }
   .mr-ci.running, .mr-ci.pending, .mr-ci.created { color: var(--info); }
   .mr-ci .spinner { display: inline-block; vertical-align: -1px; border-top-color: var(--info); }
+  .mr-review-box { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .mr-review-started { font-size: 12px; }
   .mr-review { padding: 1px 10px; font-size: 12px; }
   .mr-review:disabled { opacity: .55; cursor: default; }
   .mr-fix { padding: 1px 10px; font-size: 12px; margin-left: 4px; }

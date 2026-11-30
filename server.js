@@ -41,6 +41,7 @@ import { reorderFocus } from './lib/focusorder.js'
 import { createSubagentStore, isAgentId } from './lib/subagents.js'
 import { isBabysitState, isBabysitActive, isBabysitPrompt, recordBabysit, approveReplyPlan, withBabysit, babysitSessions, babysitCaller, createBabysitStore, watchBabysits } from './lib/babysit.js'
 import { isDeployState, recordDeploy, withDeploy } from './lib/deploycheck.js'
+import { recordReview, withReviews } from './lib/reviewlog.js'
 import { resolveLocal, resolveWithBase, imageType, fileKind, isHtmlFile, contentDisposition, parseRange, withSizeReporter } from './lib/localfile.js'
 import { createRemoteCache, createCanonicalCache, resolveFolders, withFolders, siblingFolders, settleWithin } from './lib/mrfolder.js'
 import { originUrl } from './lib/git.js'
@@ -79,6 +80,7 @@ const PING_DUE_MS = (Number(process.env.PING_DUE_HOURS) > 0 ? Number(process.env
 const MR_CACHE_FILE = join(DATA_DIR, 'mr-cache.json')
 const MR_BABYSIT_FILE = join(DATA_DIR, 'mr-babysit.json')
 const MR_DEPLOY_FILE = join(DATA_DIR, 'mr-deploy.json')
+const MR_REVIEW_FILE = join(DATA_DIR, 'mr-review.json')
 const QUEUE_FILE = join(DATA_DIR, 'queue.json')
 const SCHEDULE_FILE = join(DATA_DIR, 'schedules.json')
 const GUARD_FILE = join(DATA_DIR, 'limit-guard.json')
@@ -423,6 +425,10 @@ const readMrBabysit = babysitStore.read
 
 async function readMrDeploy() {
   return plainObject(await readJson(MR_DEPLOY_FILE, {}))
+}
+
+async function readMrReviews() {
+  return plainObject(await readJson(MR_REVIEW_FILE, {}))
 }
 
 const mrFocusStateOf = (parsed) => ({
@@ -1186,6 +1192,11 @@ const postRoutes = {
     const { after } = await updateJson(MR_DEPLOY_FILE, {}, (stored) => recordDeploy(plainObject(stored), body.url, body, Date.now()))
     return json(res, 200, { ok: true, deploy: after[body.url] })
   },
+  async '/api/mrs/review'(body, res) {
+    if (!isMrUrl(body.url) || !SESSION_ID.test(body.sessionId ?? '')) return json(res, 400, { error: 'bad request' })
+    const { after } = await updateJson(MR_REVIEW_FILE, {}, (stored) => recordReview(plainObject(stored), body.url, body.sessionId, Date.now()))
+    return json(res, 200, { ok: true, review: after[body.url] })
+  },
   async '/api/flow/sync'(body, res) {
     await flowSync.refresh()
     return json(res, 200, await flowPage())
@@ -1619,7 +1630,7 @@ const getRoutes = {
     const folders = await settleWithin(resolving, FOLDER_WAIT_MS)
     const shown = withFolders(folders ? withLinks : { ...withLinks, refreshing: true }, lastFolders)
     const reviewChannel = await currentReviewChannel()
-    return json(res, 200, withDeploy(withBabysit({ ...withPingDue(withPings(withFocus(shown, next.urls), await readMrPings(), reviewChannel), { events: await readJson(MR_EVENTS_FILE, {}), now: Date.now(), afterMs: PING_DUE_MS }), reviewChannel: reviewChannel || null, reviewChannelLocked: Boolean(REVIEW_CHANNEL_ENV) }, await readMrBabysit()), await readMrDeploy()))
+    return json(res, 200, withReviews(withDeploy(withBabysit({ ...withPingDue(withPings(withFocus(shown, next.urls), await readMrPings(), reviewChannel), { events: await readJson(MR_EVENTS_FILE, {}), now: Date.now(), afterMs: PING_DUE_MS }), reviewChannel: reviewChannel || null, reviewChannelLocked: Boolean(REVIEW_CHANNEL_ENV) }, await readMrBabysit()), await readMrDeploy()), await readMrReviews()))
   },
   async '/api/flow'(url, res) {
     return json(res, 200, await flowPage())

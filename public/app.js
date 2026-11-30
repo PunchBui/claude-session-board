@@ -3866,19 +3866,36 @@ async function startBabysit(mr, button) {
   if (saved.ok) setMrBabysit(mr.url, saved.data.babysit)
 }
 
+function setMrReview(url, review) {
+  const patch = (list) => list.map((item) => (item.url === url ? { ...item, review } : item))
+  const data = state.mrs.data
+  state.mrs.data = { ...data, authored: patch(data.authored), reviewing: patch(data.reviewing), merged: patch(data.merged ?? []) }
+  updateMrRow(url)
+}
+
 async function startReview(mr, button) {
   if (button.disabled) return
   button.disabled = true
   button.textContent = 'Starting…'
   const result = await startMrSession(mr, `/csb-review ${mr.url}`)
   showFixOutcome(button, startOutcome(result))
+  if (!result.ok) return
+  const saved = await postJson('/api/mrs/review', { url: mr.url, sessionId: result.data.id })
+  if (saved.ok) setMrReview(mr.url, saved.data.review)
 }
 
 function mrReviewButton(mr) {
-  const button = el('button', 'btn mr-review', 'Review')
+  const box = el('span', 'mr-review-box')
+  if (mr.review) {
+    const started = el('span', 'dim mr-review-started', 'Review started')
+    started.title = `Started ${dateTime(mr.review.at)}`
+    box.append(started, focusButton(mr.review.sessionId, 'Go to the review session in Focus'))
+  }
+  const button = el('button', 'btn mr-review', mr.review ? 'Review again' : 'Review')
   button.title = `Start a new session in ${folderName(mr)} that reads this merge request and reports what it finds. It posts nothing to GitLab.`
   button.onclick = (event) => { event.stopPropagation(); startReview(mr, button) }
-  return button
+  box.append(button)
+  return box
 }
 
 async function stopBabysit(mr, button) {
