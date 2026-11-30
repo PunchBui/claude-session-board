@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FILTERS, workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, orderMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, MRS_POLL_MS, MRS_FAST_POLL_MS, mrsPollMs, DEPLOY_STALL_MS, BABYSIT_STALL_MS } from '../public/mrs.js'
+import { FILTERS, workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, orderMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, reviewOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, MRS_POLL_MS, MRS_FAST_POLL_MS, mrsPollMs, DEPLOY_STALL_MS, BABYSIT_STALL_MS } from '../public/mrs.js'
 
 const NOW = Date.parse('2026-11-03T12:00:00Z')
 const HOUR = 3_600_000
@@ -318,4 +318,13 @@ test('failed-CI babysit targets skip drafts, active babysits and ones waiting on
     { role: 'authored', url: 'none' },
   ])
   assert.deepEqual(due.map((t) => `${t.mr.url}:${t.reviewer}`), ['p:x', 'p:y'])
+})
+
+test('a review is offered for open, non-draft merge requests that have a checkout folder', () => {
+  const folder = '/repos/app'
+  assert.equal(reviewOffered(mr(1, { folder })), true)
+  assert.equal(reviewOffered(mr(2, { folder, role: 'reviewing' })), true)
+  assert.equal(reviewOffered(mr(3)), false)
+  assert.equal(reviewOffered(mr(4, { folder, mergedAt: 5 })), false)
+  assert.equal(reviewOffered(mr(5, { folder, draft: true })), false)
 })

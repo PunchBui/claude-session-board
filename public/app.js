@@ -6,7 +6,7 @@ import { listOps, phaseLabel } from './patch.js'
 import { warmthOf, warmthTip } from './warmth.js'
 import { quickReplies, stalledFor, lastAssistantText } from './quickreply.js'
 import { overlapFor, commitOnlyPrompt, relativeTo } from './overlapwarn.js'
-import { workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, mrsPollMs, failedCiBabysitTargets, pingDueTargets } from './mrs.js'
+import { workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, reviewOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, mrsPollMs, failedCiBabysitTargets, pingDueTargets } from './mrs.js'
 import { diffLoops, withoutTickFinishes, untilLabel, spanLabel as shortSpan, loopTip, statusTip, byLatestEnded, diffBackground } from './loops.js'
 import { SCOPE_FILTERS, SKILL_SORTS, dailyUses, dayKeys, scopeLabel, skillCounts, skillTemperature, skillTip, summarize, usesInRange, visibleSkills } from './skills.js'
 import { attachTip, hideTip } from './tip.js'
@@ -3866,6 +3866,21 @@ async function startBabysit(mr, button) {
   if (saved.ok) setMrBabysit(mr.url, saved.data.babysit)
 }
 
+async function startReview(mr, button) {
+  if (button.disabled) return
+  button.disabled = true
+  button.textContent = 'Starting…'
+  const result = await startMrSession(mr, `/csb-review ${mr.url}`)
+  showFixOutcome(button, startOutcome(result))
+}
+
+function mrReviewButton(mr) {
+  const button = el('button', 'btn mr-review', 'Review')
+  button.title = `Start a new session in ${folderName(mr)} that reads this merge request and reports what it finds. It posts nothing to GitLab.`
+  button.onclick = (event) => { event.stopPropagation(); startReview(mr, button) }
+  return button
+}
+
 async function stopBabysit(mr, button) {
   if (button.disabled) return
   button.disabled = true
@@ -3930,6 +3945,7 @@ function mrBabysit(mr) {
     button.onclick = () => startBabysit(mr, button)
     box.append(button)
   }
+  if (reviewOffered(mr)) box.append(mrReviewButton(mr))
   return box.childNodes.length ? box : el('span', 'dim', '—')
 }
 
@@ -4222,7 +4238,7 @@ function buildMrRow(mr) {
     cell(title),
     cell(el('span', 'dim', mr.role === 'authored' ? 'Mine' : `Review · ${mr.author}`)),
     cell(mrVerdict(mr)),
-    cell(mr.role === 'authored' ? mrBabysit(mr) : el('span', 'dim', '—')),
+    cell(mr.role === 'authored' ? mrBabysit(mr) : reviewOffered(mr) ? mrReviewButton(mr) : el('span', 'dim', '—')),
     cell(mrCi(mr)),
     cell(mrReviewers(mr)),
     cell(mrThreads(mr)),

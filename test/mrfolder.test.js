@@ -56,12 +56,12 @@ test('project matching ignores case', async () => {
   assert.equal(folders.get(mr(4).url), '/repos/app-api')
 })
 
-test('folders are attached to authored and merged merge requests only', () => {
+test('folders are attached to authored, reviewing and merged merge requests', () => {
   const data = withFolders({ authored: [mr(1), mr(2)], reviewing: [mr(1)], merged: [mr(8, { mergedAt: 1 })] }, new Map([[mr(1).url, '/repos/app-api'], [mr(8).url, '/repos/app-api']]))
   assert.equal(data.merged[0].folder, '/repos/app-api')
   assert.equal(data.authored[0].folder, '/repos/app-api')
   assert.equal(data.authored[1].folder, undefined)
-  assert.equal(data.reviewing[0].folder, undefined)
+  assert.equal(data.reviewing[0].folder, '/repos/app-api')
 })
 
 test('sibling folders are listed from the parents of known folders, skipping the home folder', async () => {

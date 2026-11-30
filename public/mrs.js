@@ -57,6 +57,8 @@ export function tempCounts(all, now = Date.now()) {
 
 export const fixOffered = (mr) => !mr.mergedAt && Boolean(mr.folder)
 
+export const reviewOffered = (mr) => fixOffered(mr) && !mr.draft
+
 export function startOutcome(result) {
   if (!result.ok) return { label: 'Retry', title: result.data?.error ?? 'Could not start a session', disabled: false, record: false }
   return { label: 'Started', title: 'Started in a new session, now in your Focus list', disabled: true, record: true }

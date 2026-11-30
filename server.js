@@ -814,7 +814,7 @@ async function mrFolders(data, linked) {
   const raws = (await readRawSessions()).filter((raw) => raw.cwd).sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
   const sessionFolders = raws.map((raw) => raw.cwd)
   const siblings = await siblingFolders(sessionFolders, { list: listFolders, home: homedir() })
-  const mine = [...data.authored, ...(data.merged ?? []).filter((mr) => mr.role === 'authored')]
+  const mine = [...data.authored, ...data.reviewing, ...(data.merged ?? []).filter((mr) => mr.role === 'authored')]
   return resolveFolders(mine, { linked, known: [...sessionFolders, ...siblings], remoteOf, canonical: canonicalProject })
 }
 
