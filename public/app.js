@@ -1907,7 +1907,9 @@ function renderComposer(c) {
     }
     dock.append(chips)
   }
-  dock.append(composer, note)
+  const settings = el('div', 'composer-settings')
+  settings.append(settingSelect(c, 'model'), settingSelect(c, 'effort'), settingSelect(c, 'permissionMode'), guardToggle(c))
+  dock.append(composer, settings, note)
   syncSlash(c.id, dock, box)
   requestAnimationFrame(() => autosize(box))
   return dock
@@ -2124,8 +2126,8 @@ function handoffButton(c) {
   return button
 }
 
-function renderUsage(c, head) {
-  if (!c.usage) return
+function renderUsage(c) {
+  if (!c.usage) return null
   const level = contextLevel(c.usage.context)
   const row = el('div', 'usage')
   const stat = (label, value, className) => {
@@ -2147,7 +2149,7 @@ function renderUsage(c, head) {
     row.prepend(el('span', `context-alert ${level}`, `Over ${compact(limit)} · ${verb}`))
   }
   if (c.source === 'board' && level !== 'danger') row.prepend(handoffButton(c))
-  head.append(row)
+  return row
 }
 
 function renderAttention(c) {
@@ -2524,7 +2526,6 @@ function renderCard(c) {
   for (const t of tags) {
     if (t) meta.append(el('span', 'dotted', t))
   }
-  meta.append(settingSelect(c, 'model'), settingSelect(c, 'effort'), settingSelect(c, 'permissionMode'), guardToggle(c))
   titleBox.append(el('div', 'title', c.title), meta)
   const mrs = mrLinks(c)
   if (mrs) titleBox.append(mrs)
@@ -2567,7 +2568,6 @@ function renderCard(c) {
     head.append(row)
   }
   for (const part of [renderAttention(c), ui.pane === 'chat' ? null : renderNowDoing(c)]) if (part) head.append(part)
-  if (!phone || ui.more) renderUsage(c, head)
   if (heat.group === 'cool') head.append(coolNudge(c))
 
   const dock = renderComposer(c)
@@ -5232,6 +5232,13 @@ function panelEmpty(message) {
   return el('div', 'tp-empty', message)
 }
 
+function detailsBody(selected) {
+  const frag = document.createDocumentFragment()
+  const usage = selected ? renderUsage(selected) : null
+  frag.append(usage ?? panelEmpty(selected ? 'No usage recorded for this session yet.' : 'Open a session to see its details.'))
+  return frag
+}
+
 function backgroundBody(tasks, showSession) {
   const frag = document.createDocumentFragment()
   const running = tasks.filter((task) => task.status === 'running').sort((a, b) => b.startedAt - a.startedAt)
@@ -5569,7 +5576,7 @@ function renderTaskPanel(selected = state.panelSelected) {
 
   const head = el('div', 'tp-head')
   const tabs = el('div', 'tp-tabs')
-  for (const [key, label, count] of [['background', 'Background', running], ['loops', 'Loops', activeLoops], ['sidechats', 'Side chats', openSides]]) {
+  for (const [key, label, count] of [['details', 'Details', 0], ['background', 'Background', running], ['loops', 'Loops', activeLoops], ['sidechats', 'Side chats', openSides]]) {
     const b = el('button', undefined, label)
     b.type = 'button'
     if (count) b.append(el('span', 'n', String(count)))
@@ -5597,14 +5604,14 @@ function renderTaskPanel(selected = state.panelSelected) {
 
   const body = el('div', 'tp-body')
   const tab = state.panel.tab
-  const loaded = tab === 'background' ? state.background.data : tab === 'loops' ? state.loops.data : state.sideChats.data
+  const loaded = tab === 'details' ? true : tab === 'background' ? state.background.data : tab === 'loops' ? state.loops.data : state.sideChats.data
   if (!loaded) body.append(panelEmpty('Loading…'))
-  else body.append(tab === 'background' ? backgroundBody(tasks, !sessionId) : tab === 'loops' ? loopsBody(loops, !sessionId) : sideChatsBody(selected, sessionId))
+  else body.append(tab === 'details' ? detailsBody(selected) : tab === 'background' ? backgroundBody(tasks, !sessionId) : tab === 'loops' ? loopsBody(loops, !sessionId) : sideChatsBody(selected, sessionId))
   const focused = document.activeElement
   const keep = panel.contains(focused) ? focused.dataset?.keep : null
   const caret = keep && 'selectionStart' in focused ? [focused.selectionStart, focused.selectionEnd] : null
   const logs = new Map([...panel.querySelectorAll('.sc-log')].map((log) => [log.dataset.sc, { top: log.scrollTop, stick: log.scrollHeight - log.clientHeight - log.scrollTop < 40 }]))
-  panel.replaceChildren(head, scope, body)
+  panel.replaceChildren(...(tab === 'details' ? [head, body] : [head, scope, body]))
   body.scrollTop = keepScroll
   for (const log of panel.querySelectorAll('.sc-log')) {
     const was = logs.get(log.dataset.sc)

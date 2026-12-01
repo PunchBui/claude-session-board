@@ -264,6 +264,13 @@
   .meta-line .guard-toggle:hover { color: var(--text); }
   .meta-line .guard-toggle.on { color: var(--accent); }
   .meta-line .guard-toggle.held { color: var(--caution); }
+  .composer-settings { max-width: var(--col, 820px); margin: 6px auto 0; padding: 0 14px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); font-size: 12px; }
+  .composer-settings .dotted + .dotted::before { content: '·'; margin-right: 10px; color: var(--faint); }
+  .composer-settings .dotted { white-space: nowrap; }
+  .composer-settings .setting-select, .composer-settings .guard-toggle { font: inherit; color: inherit; background: transparent; border: 0; padding: 0 2px; cursor: pointer; }
+  .composer-settings .setting-select:hover, .composer-settings .guard-toggle:hover { color: var(--text); }
+  .composer-settings .guard-toggle.on { color: var(--accent); }
+  .composer-settings .guard-toggle.held { color: var(--caution); }
   .rt-guard { color: var(--accent); }
   .mr-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .mr-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 12px; text-decoration: none; }
@@ -388,7 +395,7 @@
   .card.active .live .dot { background: var(--info); animation: pulse 1.2s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .25; } }
 
-  .usage { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+  .usage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 12px; color: var(--muted); }
   .usage .stat { display: inline-flex; gap: 5px; align-items: baseline; font-variant-numeric: tabular-nums; }
   .usage .stat b { color: var(--text); font-weight: 600; }
   .usage .stat.context { padding: 2px 10px; border-radius: 999px; background: var(--surface-2); }
