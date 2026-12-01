@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createReadStream, readFileSync, statSync } from 'node:fs'
 import { readdir, readFile, stat, writeFile, mkdir, rm, open, chmod, rename } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -39,7 +39,7 @@ import { readNewSessionDefaults } from './lib/defaults.js'
 import { validFolderPath } from './lib/boardsessions.js'
 import { reorderFocus } from './lib/focusorder.js'
 import { createSubagentStore, isAgentId } from './lib/subagents.js'
-import { isBabysitState, isBabysitActive, isBabysitPrompt, recordBabysit, approveReplyPlan, resumeAfterAnswer, withBabysit, babysitSessions, babysitCaller, createBabysitStore, watchBabysits } from './lib/babysit.js'
+import { isBabysitState, isBabysitActive, isBabysitPrompt, recordBabysit, approveReplyPlan, resumeAfterAnswer, isBabysitFinal, withoutBabysitChecks, withBabysit, babysitSessions, babysitCaller, createBabysitStore, watchBabysits } from './lib/babysit.js'
 import { isDeployState, recordDeploy, withDeploy } from './lib/deploycheck.js'
 import { recordReview, withReviews } from './lib/reviewlog.js'
 import { resolveLocal, resolveWithBase, imageType, fileKind, isHtmlFile, contentDisposition, parseRange, withSizeReporter } from './lib/localfile.js'
@@ -545,6 +545,22 @@ async function driveLoops() {
 const babysitKicked = new Map()
 const babysitLookedUp = new Map()
 
+async function clearBabysitChecks(sessionId, url) {
+  const kept = withoutBabysitChecks(schedules, { url, sessionId })
+  if (kept.length !== schedules.length) {
+    schedules = kept
+    await persistSchedules()
+  }
+  const queue = queues.get(sessionId)
+  if (queue) {
+    const items = withoutBabysitChecks(queue.items, { url })
+    if (items.length !== queue.items.length) {
+      queue.items = items
+      await persistQueues()
+    }
+  }
+}
+
 async function kickIdleBabysits() {
   const kicked = await watchBabysits(babysitStore, {
     loadMerged: async () => (await mergeRequests()).merged ?? [],
@@ -556,6 +572,10 @@ async function kickIdleBabysits() {
       kickedAt: babysitKicked.get(sid) ?? 0,
     }),
     exists: async (sid) => Boolean(await findRaw(sid)),
+    hasTranscript: async (sid) => {
+      const raw = await findRaw(sid)
+      return raw ? hasTranscript(raw) : false
+    },
     lookup: (url) => mrState(url),
     checkedAt: babysitLookedUp,
     enqueueCheck: async (sid, url) => {
@@ -937,12 +957,17 @@ async function scannedSessions() {
 }
 
 const jobIo = {
-  alive: (pid) => {
+  alive: ({ pid, lstart }) => {
     try {
       process.kill(pid, 0)
-      return true
     } catch (error) {
-      return error.code === 'EPERM'
+      if (error.code !== 'EPERM') return false
+    }
+    if (!lstart) return true
+    try {
+      return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).trim() === lstart
+    } catch {
+      return false
     }
   },
   readText: (path) => {
@@ -1339,7 +1364,9 @@ const postRoutes = {
     if (!isMrUrl(body.url) || !isBabysitState(body.state) || badSession) return json(res, 400, { error: 'bad request' })
     const update = { ...body, ...babysitCaller(body, (id) => boardStore.find(id)) }
     const { after } = await babysitStore.update((current) => recordBabysit(current, body.url, update, Date.now()))
-    return json(res, 200, { ok: true, babysit: after[body.url] })
+    const recorded = after[body.url]
+    if (recorded?.sessionId && isBabysitFinal(recorded.state)) await clearBabysitChecks(recorded.sessionId, body.url)
+    return json(res, 200, { ok: true, babysit: recorded })
   },
   async '/api/mrs/babysit/stop'(body, res) {
     if (!isMrUrl(body.url)) return json(res, 400, { error: 'bad request' })

@@ -43,6 +43,14 @@ const ppidOf = (pid) => {
   }
 }
 
+const lstartOf = (pid) => {
+  try {
+    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).trim()
+  } catch {
+    return ''
+  }
+}
+
 async function register(body) {
   try {
     const response = await fetch(`${BOARD}/api/jobs`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BOARD }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) })
@@ -70,7 +78,7 @@ async function main() {
     child.unref()
     pid = child.pid
   }
-  const registered = await register({ name: args.name, pid, log, command: args.command.join(' '), ancestors: ancestorsOf(process.pid, ppidOf), ...(args.session ? { sessionId: args.session } : {}) })
+  const registered = await register({ name: args.name, pid, log, lstart: lstartOf(pid), command: args.command.join(' '), ancestors: ancestorsOf(process.pid, ppidOf), ...(args.session ? { sessionId: args.session } : {}) })
   console.log(`${args.adopt !== undefined ? 'tracking' : 'started'} pid ${pid}, log ${log}`)
   if (registered.ok) console.log('shown in the board Background tab')
   else console.log(`could not tell the board (${registered.data.error ?? 'unknown error'}); the job is still running`)

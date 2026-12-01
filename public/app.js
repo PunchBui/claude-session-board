@@ -5176,6 +5176,7 @@ function taskDetail(task) {
   const box = el('div', 'tp-detail')
   if (task.command) box.append(el('div', 'tp-cmd', `$ ${task.command}`))
   if (task.summary) box.append(el('div', 'tp-note', task.summary))
+  if (task.status === 'stopped' && /before the previous session ended/i.test(task.summary ?? '')) box.append(el('div', 'tp-note', 'This only means the agent stopped when its run ended. Commands it started detached may still be running; they show here only if they were started with the board launcher.'))
   if (task.events.length) {
     const list = el('div', 'tp-events')
     for (const event of [...task.events].reverse()) {

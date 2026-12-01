@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isBabysitState, isBabysitActive, isBabysitPrompt, watchAction, PAUSED_NOTE, babysitCaller, createBabysitStore, watchBabysits, KICK_GRACE_MS, KICK_RETRY_MS, recordBabysit, replyPlanReady, approveReplyPlan, resumeAfterAnswer, APPROVE_REPLIES_PROMPT, REPLIES_APPROVED_NOTE, settleMerged, settleLooked, lookupCandidates, MERGED_WINDOW_MS, MAX_LOOKUPS, LOOKUP_RECHECK_MS, withBabysit, babysitSessions, MAX_BABYSIT, MAX_NOTE, MAX_ATTEMPTS } from '../lib/babysit.js'
+import { isBabysitState, isBabysitActive, isBabysitPrompt, watchAction, PAUSED_NOTE, babysitCaller, createBabysitStore, watchBabysits, KICK_GRACE_MS, KICK_RETRY_MS, recordBabysit, replyPlanReady, approveReplyPlan, resumeAfterAnswer, APPROVE_REPLIES_PROMPT, REPLIES_APPROVED_NOTE, settleMerged, settleLooked, lookupCandidates, MERGED_WINDOW_MS, MAX_LOOKUPS, LOOKUP_RECHECK_MS, withBabysit, babysitSessions, MAX_BABYSIT, MAX_NOTE, MAX_ATTEMPTS, neverStarted, NEVER_STARTED_MS, NEVER_STARTED_NOTE, isBabysitFinal, withoutBabysitChecks } from '../lib/babysit.js'
 
 const URL_1 = 'https://gitlab.example.com/t/r/-/merge_requests/1'
 const URL_2 = 'https://gitlab.example.com/t/r/-/merge_requests/2'
@@ -457,4 +457,58 @@ test('only a needs-you babysit of that session resumes on a prompt, and a babysi
   assert.equal(resumeAfterAnswer(store, 'local_board-b', 'hello', 5000), store)
   assert.equal(resumeAfterAnswer(store, 'local_board-c', 'hello', 5000), store)
   assert.equal(resumeAfterAnswer(store, 'local_board-a', `/csb-babysit ${URL_1}`, 5000), store)
+})
+
+test('a babysit that never produced a transcript is flagged after the grace period, not before', () => {
+  const entry = { state: 'starting', sessionId: 'local_board-a', at: 1000 }
+  assert.equal(neverStarted(entry, { now: 1000 + NEVER_STARTED_MS, running: false }), false)
+  assert.equal(neverStarted(entry, { now: 1001 + NEVER_STARTED_MS, running: false }), true)
+  assert.equal(neverStarted(entry, { now: 1001 + NEVER_STARTED_MS, running: true }), false)
+  assert.equal(neverStarted({ ...entry, state: 'needs-you' }, { now: 1001 + NEVER_STARTED_MS, running: false }), false)
+  assert.equal(neverStarted({ ...entry, sessionId: null }, { now: 1001 + NEVER_STARTED_MS, running: false }), false)
+})
+
+test('the watcher marks a session with no transcript as needs-you and does not kick it', async () => {
+  const kicked = []
+  const STORED = { [URL_1]: { state: 'starting', note: '', attempts: 0, sessionId: 'local_board-a', cliSessionId: null, startedAt: 1000, at: 1000 } }
+  let written = null
+  const writing = { read: async () => STORED, update: async (change) => { written = await change(STORED); return { after: written } } }
+  await watchBabysits(writing, {
+    loadMerged: async () => [],
+    now: () => 1000 + NEVER_STARTED_MS + 10,
+    contextFor: () => ({ running: false, scheduled: false, queued: false, paused: false, kickedAt: 0 }),
+    exists: async () => true,
+    hasTranscript: async () => false,
+    enqueueCheck: async (sid) => { kicked.push(sid); return true },
+  })
+  assert.equal(written[URL_1].state, 'needs-you')
+  assert.equal(written[URL_1].note, NEVER_STARTED_NOTE)
+  assert.deepEqual(kicked, [])
+})
+
+test('a session with a transcript is not flagged as never started', async () => {
+  const STORED = { [URL_1]: { state: 'watching', note: '', attempts: 0, sessionId: 'local_board-a', cliSessionId: null, startedAt: 1000, at: 1000 } }
+  let written = null
+  const writing = { read: async () => STORED, update: async (change) => { written = await change(STORED); return { after: written } } }
+  await watchBabysits(writing, {
+    loadMerged: async () => [],
+    now: () => 1000 + NEVER_STARTED_MS + 10,
+    contextFor: () => ({ running: false, scheduled: true, queued: false, paused: false, kickedAt: 0 }),
+    exists: async () => true,
+    hasTranscript: async () => true,
+    enqueueCheck: async () => true,
+  })
+  assert.equal(written[URL_1].state, 'watching')
+})
+
+test('final babysit states are recognised and only checks for that merge request are dropped', () => {
+  assert.deepEqual(['watching', 'fixing', 'in-review', 'ready-to-merge', 'needs-you', 'stopped'].map(isBabysitFinal), [false, false, false, true, true, true])
+  const items = [
+    { id: 'local_board-a', prompt: `/csb-babysit ${URL_1}` },
+    { id: 'local_board-a', prompt: `/csb-babysit ${URL_2}` },
+    { id: 'local_board-b', prompt: `/csb-babysit ${URL_1}` },
+    { id: 'local_board-a', prompt: 'something else' },
+  ]
+  assert.deepEqual(withoutBabysitChecks(items, { url: URL_1, sessionId: 'local_board-a' }).map((i) => i.prompt), [`/csb-babysit ${URL_2}`, `/csb-babysit ${URL_1}`, 'something else'])
+  assert.deepEqual(withoutBabysitChecks([{ qid: 1, prompt: `/csb-babysit ${URL_1}` }, { qid: 2, prompt: 'hello' }], { url: URL_1 }).map((i) => i.qid), [2])
 })

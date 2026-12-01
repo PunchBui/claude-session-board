@@ -79,3 +79,13 @@ test('the launcher walks up the process tree and stops at init', () => {
   const parents = { 50: 40, 40: 30, 30: 1 }
   assert.deepEqual(ancestorsOf(50, (pid) => parents[pid] ?? 0), [40, 30])
 })
+
+test('a job keeps the start time of its process so a reused pid is not mistaken for it', () => {
+  const { job } = parseJob({ ...body, lstart: ' Mon Dec  1 16:02:03 2026 ' })
+  assert.equal(job.lstart, 'Mon Dec  1 16:02:03 2026')
+  const store = recordJob({}, { job, sessionId: 'local_board-a' }, 1000, 'job-aaaaaaaa')
+  assert.equal(store['job-aaaaaaaa'].lstart, 'Mon Dec  1 16:02:03 2026')
+  const seen = []
+  inspectJob(store['job-aaaaaaaa'], { alive: (entry) => { seen.push(entry.lstart); return true }, readText: () => null, mtimeOf: () => null })
+  assert.deepEqual(seen, ['Mon Dec  1 16:02:03 2026'])
+})
