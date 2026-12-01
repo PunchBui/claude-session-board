@@ -993,7 +993,6 @@
   .stage .meta-line { margin-top: 3px; }
   .stage .head-actions { flex-wrap: wrap; justify-content: flex-end; align-items: center; }
   .stage .pane-switch { align-self: auto; }
-  .stepper { display: inline-flex; gap: 4px; }
   .stage .chat { padding: 28px 24px 12px; gap: 22px; }
   .stage .msg.user .body { max-width: 85%; padding: 10px 16px; font-size: 15.5px; line-height: 1.55; }
   .stage .msg.assistant .body { font-size: 15.5px; line-height: 1.7; }

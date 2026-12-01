@@ -2544,17 +2544,9 @@ function renderCard(c) {
     b.onclick = () => { ui.pane = pane; if (isMobile()) ui.more = false; renderFocus(); if (pane === 'changes') loadChanges(c.id); if (pane === 'agents') loadAgents(c.id) }
     switcher.append(b)
   }
-  const step = el('div', 'stepper')
-  for (const [dir, glyph, title] of [[-1, 'chevron-up', 'Previous session (↑)'], [1, 'chevron-down', 'Next session (↓)']]) {
-    const b = el('button', 'icon-only')
-    b.append(icon(glyph, { size: 16 }))
-    b.title = title
-    b.onclick = () => stepSelected(dir)
-    step.append(b)
-  }
   const actions = el('div', 'head-actions')
   const phone = isMobile()
-  actions.append(...[phone && starButton(c.id), tempBadge(heat, c), loopBadge(c.loop), live, switcher, sideChatButton(c), tasksButton(c), lifecycleButton(c), step, openLink(c.id)].filter(Boolean))
+  actions.append(...[phone && starButton(c.id), tempBadge(heat, c), loopBadge(c.loop), live, switcher, sideChatButton(c), tasksButton(c), lifecycleButton(c), openLink(c.id)].filter(Boolean))
   if (phone) {
     // Phone: the star, the actions (Chat/Changes included) and the token row all fold behind
     // the ⋯ in the header (renderMobileHeader), so the chat gets the screen.
