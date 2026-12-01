@@ -128,7 +128,7 @@ test('babysit view names each state and keeps the note', () => {
 })
 
 test('fixing shows the attempt number', () => {
-  assert.equal(babysitView(entry({ state: 'fixing', attempts: 2 }), NOW).label, 'Fixing CI (2/3)')
+  assert.equal(babysitView(entry({ state: 'fixing', attempts: 2 }), NOW).label, 'Fixing (2/3)')
 })
 
 test('an active babysit that stopped reporting shows as stalled and no longer blocks a restart', () => {

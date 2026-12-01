@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isBabysitState, isBabysitActive, isBabysitPrompt, watchAction, PAUSED_NOTE, babysitCaller, createBabysitStore, watchBabysits, KICK_GRACE_MS, KICK_RETRY_MS, recordBabysit, replyPlanReady, approveReplyPlan, APPROVE_REPLIES_PROMPT, REPLIES_APPROVED_NOTE, settleMerged, settleLooked, lookupCandidates, MERGED_WINDOW_MS, MAX_LOOKUPS, LOOKUP_RECHECK_MS, withBabysit, babysitSessions, MAX_BABYSIT, MAX_NOTE, MAX_ATTEMPTS } from '../lib/babysit.js'
+import { isBabysitState, isBabysitActive, isBabysitPrompt, watchAction, PAUSED_NOTE, babysitCaller, createBabysitStore, watchBabysits, KICK_GRACE_MS, KICK_RETRY_MS, recordBabysit, replyPlanReady, approveReplyPlan, resumeAfterAnswer, APPROVE_REPLIES_PROMPT, REPLIES_APPROVED_NOTE, settleMerged, settleLooked, lookupCandidates, MERGED_WINDOW_MS, MAX_LOOKUPS, LOOKUP_RECHECK_MS, withBabysit, babysitSessions, MAX_BABYSIT, MAX_NOTE, MAX_ATTEMPTS } from '../lib/babysit.js'
 
 const URL_1 = 'https://gitlab.example.com/t/r/-/merge_requests/1'
 const URL_2 = 'https://gitlab.example.com/t/r/-/merge_requests/2'
@@ -438,4 +438,23 @@ test('approving without a waiting plan or without the session changes nothing', 
   assert.equal((await approveReplyPlan(gone.store, PLAN_URL, { exists: async () => false, enqueue: never })).status, 404)
   assert.equal(gone.saved()[PLAN_URL].state, 'needs-you')
   assert.equal(saved()[PLAN_URL].state, 'watching')
+})
+
+test('an answer typed into a needs-you babysit session moves it to fixing and keeps its start time', () => {
+  const waiting = recordBabysit({}, URL_1, { state: 'needs-you', note: '5 review threads: reply plan ready', sessionId: 'local_board-a' }, 1000)
+  const resumed = resumeAfterAnswer(waiting, 'local_board-a', 'Yes, fix 1 and 2, reply to 3', 5000)
+  assert.equal(resumed[URL_1].state, 'fixing')
+  assert.equal(resumed[URL_1].note, 'Working on your answer')
+  assert.equal(resumed[URL_1].sessionId, 'local_board-a')
+  assert.equal(resumed[URL_1].startedAt, 1000)
+})
+
+test('only a needs-you babysit of that session resumes on a prompt, and a babysit prompt never does', () => {
+  const store = {
+    ...recordBabysit({}, URL_1, { state: 'needs-you', note: 'Runner is down', sessionId: 'local_board-a' }, 1000),
+    ...recordBabysit({}, URL_2, { state: 'watching', note: 'Pipeline running', sessionId: 'local_board-b' }, 1000),
+  }
+  assert.equal(resumeAfterAnswer(store, 'local_board-b', 'hello', 5000), store)
+  assert.equal(resumeAfterAnswer(store, 'local_board-c', 'hello', 5000), store)
+  assert.equal(resumeAfterAnswer(store, 'local_board-a', `/csb-babysit ${URL_1}`, 5000), store)
 })

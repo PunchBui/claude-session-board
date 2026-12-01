@@ -39,7 +39,7 @@ import { readNewSessionDefaults } from './lib/defaults.js'
 import { validFolderPath } from './lib/boardsessions.js'
 import { reorderFocus } from './lib/focusorder.js'
 import { createSubagentStore, isAgentId } from './lib/subagents.js'
-import { isBabysitState, isBabysitActive, isBabysitPrompt, recordBabysit, approveReplyPlan, withBabysit, babysitSessions, babysitCaller, createBabysitStore, watchBabysits } from './lib/babysit.js'
+import { isBabysitState, isBabysitActive, isBabysitPrompt, recordBabysit, approveReplyPlan, resumeAfterAnswer, withBabysit, babysitSessions, babysitCaller, createBabysitStore, watchBabysits } from './lib/babysit.js'
 import { isDeployState, recordDeploy, withDeploy } from './lib/deploycheck.js'
 import { recordReview, withReviews } from './lib/reviewlog.js'
 import { resolveLocal, resolveWithBase, imageType, fileKind, isHtmlFile, contentDisposition, parseRange, withSizeReporter } from './lib/localfile.js'
@@ -1112,6 +1112,7 @@ const manager = createRunManager({
   transcriptPaths,
   openHandoff,
   extraArgs: () => runArgs(Boolean(findAsar())),
+  onPromptStart: (id, prompt) => babysitStore.update((current) => resumeAfterAnswer(current, id, prompt, Date.now())),
 })
 const pump = manager.pump
 const imagine = createImagineCache()

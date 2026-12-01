@@ -78,7 +78,7 @@ const BABYSIT_ACTIVE = new Set(['starting', 'watching', 'fixing', 'in-review'])
 const BABYSIT_VIEWS = {
   starting: { label: 'Babysit starting', tone: 'info' },
   watching: { label: 'Watching CI', tone: 'info' },
-  fixing: { label: 'Fixing CI', tone: 'warn' },
+  fixing: { label: 'Fixing', tone: 'warn' },
   'in-review': { label: 'Waiting for approval', tone: 'info' },
   'ready-to-merge': { label: 'Marked ready to merge', tone: 'good' },
   'needs-you': { label: 'Needs you', tone: 'bad' },
