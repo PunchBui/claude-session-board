@@ -3873,11 +3873,13 @@ function setMrReview(url, review) {
   updateMrRow(url)
 }
 
+const REVIEW_SESSION_OPTIONS = { model: 'opus', effort: 'high' }
+
 async function startReview(mr, button) {
   if (button.disabled) return
   button.disabled = true
   button.textContent = 'Starting…'
-  const result = await startMrSession(mr, `/csb-review ${mr.url}`)
+  const result = await startMrSession(mr, `/csb-review ${mr.url}`, REVIEW_SESSION_OPTIONS)
   showFixOutcome(button, startOutcome(result))
   if (!result.ok) return
   const saved = await postJson('/api/mrs/review', { url: mr.url, sessionId: result.data.id })
