@@ -178,3 +178,41 @@ test('sessionBackground treats a long-quiet session as having nothing running', 
   assert.equal(view.running, 0)
   assert.deepEqual(view.tasks, [])
 })
+
+function startMonitor(state, id, timeoutMs, at = 0) {
+  feed(state, use(`t-${id}`, 'Monitor', { command: 'tail -f x.log', description: 'Watch the log', timeout_ms: timeoutMs }, at))
+  feed(state, result(`t-${id}`, `Monitor started (task ${id})`, { taskId: id, timeoutMs, persistent: false }, at))
+}
+
+test('a task ended with TaskStop is stopped even though no notification follows', () => {
+  const state = newScanState()
+  startMonitor(state, 'mon1', 30 * 60_000)
+  feed(state, use('stop1', 'TaskStop', { task_id: 'mon1' }, 2))
+  feed(state, result('stop1', '{"message":"Successfully stopped task: mon1 (tail -f x.log)","task_id":"mon1"}', { message: 'Successfully stopped task: mon1 (tail -f x.log)', task_id: 'mon1', task_type: 'local_bash' }, 2))
+  const [task] = tasks(state, 600, 600 * 60_000)
+  assert.equal(task.status, 'stopped')
+  assert.equal(task.durationMs, 2 * 60_000)
+  assert.equal(backgroundCounts(state.background, { nowMs: T0 + 3 * 60_000, idleMs: 0 }).running, 0)
+})
+
+test('a TaskStop on an unknown or already ended task changes nothing', () => {
+  const state = newScanState()
+  startCommand(state, 'bg1')
+  feed(state, notify('<task-id>bg1</task-id><status>completed</status><summary>Background command "x" completed (exit code 0)</summary>', 3))
+  feed(state, use('stop1', 'TaskStop', { task_id: 'bg1' }, 4))
+  feed(state, result('stop1', 'ok', { message: 'Successfully stopped task: bg1 (x)', task_id: 'bg1' }, 4))
+  feed(state, result('stop2', 'ok', { message: 'Successfully stopped task: nope (x)', task_id: 'nope' }, 5))
+  assert.equal(tasks(state, 6)[0].status, 'completed')
+  assert.equal(tasks(state, 6).length, 1)
+})
+
+test('a monitor past its timeout whose expiry notice never arrived shows as expired, not running', () => {
+  const state = newScanState()
+  startMonitor(state, 'mon2', 30 * 60_000)
+  assert.equal(tasks(state, 31)[0].status, 'running')
+  const [task] = tasks(state, 120, 60_000)
+  assert.equal(task.status, 'expired')
+  assert.equal(task.durationMs, 30 * 60_000)
+  assert.equal(backgroundCounts(state.background, { nowMs: T0 + 120 * 60_000, idleMs: 60_000 }).running, 0)
+  assert.equal(sessionBackground(state.background, { nowMs: T0 + 120 * 60_000, idleMs: 60_000 }).running, 0)
+})
