@@ -15,4 +15,5 @@ test('the guidance asks for background tasks and points detached work at the lau
   assert.match(text, /\/usr\/bin\/node \/board\/scripts\/csb-job\.mjs --name/)
   assert.match(text, /--adopt <pid>/)
   assert.match(text, /where its log is/)
+  assert.match(text, /stop scheduling/)
 })

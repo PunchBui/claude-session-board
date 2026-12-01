@@ -180,6 +180,39 @@ test('a wakeup chain that goes quiet after a tick is finished', () => {
   assert.equal(records(state, 121).length, 2)
 })
 
+test('a wakeup chain whose prompt is reworded keeps one record and shows the latest prompt', () => {
+  const state = newScanState()
+  feed(state, toolUse('w1', 'ScheduleWakeup', { delaySeconds: 300, prompt: 'Check the batch 07 validation: read status' }, 0))
+  feed(state, scheduled('Check the batch 07 validation: read status', 5))
+  feed(state, toolUse('w2', 'ScheduleWakeup', { delaySeconds: 300, prompt: 'Check the batch 07 validation ONLY: read status' }, 5.2))
+  const list = records(state, 6)
+  assert.equal(list.length, 1)
+  assert.equal(list[0].prompt, 'Check the batch 07 validation ONLY: read status')
+  assert.equal(list[0].status, 'looping')
+})
+
+test('a wakeup re-armed for a different task finishes the old chain and opens a new one', () => {
+  const state = newScanState()
+  feed(state, toolUse('w1', 'ScheduleWakeup', { delaySeconds: 300, prompt: 'Check jtb-batch-06b live migrate: read status' }, 0))
+  feed(state, scheduled('Check jtb-batch-06b live migrate: read status', 5))
+  feed(state, toolUse('w2', 'ScheduleWakeup', { delaySeconds: 300, prompt: 'Check jtb-batch-06b live migrate: read status' }, 5.2))
+  feed(state, scheduled('Check jtb-batch-06b live migrate: read status', 10))
+  feed(state, toolUse('w3', 'ScheduleWakeup', { delaySeconds: 300, prompt: 'Check jtb-batch-07 live migrate: read status' }, 12))
+  feed(state, scheduled('Check jtb-batch-07 live migrate: read status', 17))
+  feed(state, toolUse('w4', 'ScheduleWakeup', { delaySeconds: 300, prompt: 'Check jtb-batch-07 live migrate: read status' }, 17.2))
+  const list = records(state, 18)
+  assert.equal(list.length, 2)
+  assert.equal(list[0].status, 'ended')
+  assert.equal(list[0].endReason, 'finished')
+  assert.equal(list[0].endedAt, T0 + 10 * 60_000)
+  assert.equal(list[0].fireCount, 2)
+  assert.match(list[0].prompt, /06b/)
+  assert.equal(list[1].status, 'looping')
+  assert.equal(list[1].fireCount, 1)
+  assert.match(list[1].prompt, /batch-07/)
+  assert.equal(view(state, 18).count, 1)
+})
+
 test('loopTip explains each state with the facts a reader needs', () => {
   const now = T0 + 60 * 60_000
   const looping = loopTip({ status: 'looping', kind: 'cron', every: 10, recurring: true, createdAt: T0, fireCount: 3, lastFiredAt: now - 120_000, nextAt: now + 480_000 }, now)
