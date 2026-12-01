@@ -1592,8 +1592,15 @@ function renderQueue(c, after = resync) {
     const force = el('button', 'btn', 'Send now')
     force.title = c.run?.state === 'running' ? 'Interrupt the running prompt and send this message now' : 'Send this message now, even if the session looks busy in the desktop app'
     force.onclick = async () => {
+      if (force.disabled) return
+      force.disabled = true
+      force.textContent = c.run?.state === 'running' ? 'Interrupting…' : 'Sending…'
       const result = await postJson('/api/queue/force', { id: c.id, qid: item.qid })
-      if (!result.ok) toast({ id: 'force-send', title: 'Could not send now', kind: 'finished', message: result.data?.error ?? 'Could not send' })
+      if (!result.ok) {
+        force.disabled = false
+        force.textContent = 'Send now'
+        toast({ id: 'force-send', title: 'Could not send now', kind: 'finished', message: result.data?.error ?? 'Could not send' })
+      }
       after()
     }
     const { text: body, files } = splitAttachments(item.prompt)

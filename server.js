@@ -215,7 +215,7 @@ function keepTitle(raw) {
   return raw
 }
 
-async function readRawSessions() {
+async function readDesktopRaws() {
   const files = await findSessionFiles(SESSIONS_DIR)
   const parsed = await Promise.all(
     files.map(async (file) => {
@@ -227,19 +227,22 @@ async function readRawSessions() {
       }
     })
   )
-  return [...parsed.filter(Boolean).map(keepTitle), ...(await boardRaws())]
+  return parsed.filter(Boolean).map(keepTitle)
 }
 
-async function boardRaws() {
-  return Promise.all(
-    boardStore.all().map(async (entry) => {
-      const path = await findTranscript(entry.cliSessionId)
-      const info = path ? await stat(path).catch(() => null) : null
-      const state = info ? await scanStore.scan(path, info.size).catch(() => null) : null
-      return boardRaw(entry, { lastActivityAt: info?.mtimeMs, run: manager.runFor(entry.sessionId), title: transcriptTitle(state) })
-    })
-  )
+async function readRawSessions() {
+  const [desktop, board] = await Promise.all([readDesktopRaws(), boardRaws()])
+  return [...desktop, ...board]
 }
+
+async function boardRawOf(entry) {
+  const path = await findTranscript(entry.cliSessionId)
+  const info = path ? await stat(path).catch(() => null) : null
+  const state = info ? await scanStore.scan(path, info.size).catch(() => null) : null
+  return boardRaw(entry, { lastActivityAt: info?.mtimeMs, run: manager.runFor(entry.sessionId), title: transcriptTitle(state) })
+}
+
+const boardRaws = () => Promise.all(boardStore.all().map(boardRawOf))
 
 async function loadSessions() {
   const raws = await readRawSessions()
@@ -1083,7 +1086,12 @@ async function commandsFor(cwd) {
   setBounded(commandCache, cwd, { at: Date.now(), items }, MAX_COMMAND_CACHE)
   return items
 }
-const findRaw = async (id) => (SESSION_ID.test(id ?? '') ? (await readRawSessions()).find((s) => s.sessionId === id) : null)
+const findRaw = async (id) => {
+  if (!SESSION_ID.test(id ?? '')) return null
+  const entry = boardStore.find(id)
+  if (entry) return boardRawOf(entry)
+  return (await readDesktopRaws()).find((s) => s.sessionId === id)
+}
 
 const manager = createRunManager({
   claudeBin: CLAUDE_BIN,
