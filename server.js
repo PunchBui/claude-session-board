@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { createReadStream } from 'node:fs'
+import { createReadStream, readFileSync, statSync } from 'node:fs'
 import { readdir, readFile, stat, writeFile, mkdir, rm, open, chmod, rename } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, extname, basename, resolve, sep } from 'node:path'
@@ -62,6 +62,7 @@ import { createExperimentScanner, buildExperiments, keysToCheck, parseStatusRepo
 import { createImagineCache, findAsar, widgetPage } from './lib/imagine.js'
 import { runArgs } from './lib/visualize-mcp.js'
 import { guidanceArgs } from './lib/guidance.js'
+import { parseJob, sessionForPids, recordJob, inspectJob, jobTask, JOB_ID } from './lib/jobs.js'
 
 const PORT = Number(process.env.PORT ?? 4747)
 const HOST = '127.0.0.1'
@@ -84,6 +85,7 @@ const MR_CACHE_FILE = join(DATA_DIR, 'mr-cache.json')
 const MR_BABYSIT_FILE = join(DATA_DIR, 'mr-babysit.json')
 const MR_DEPLOY_FILE = join(DATA_DIR, 'mr-deploy.json')
 const MR_REVIEW_FILE = join(DATA_DIR, 'mr-review.json')
+const JOBS_FILE = join(DATA_DIR, 'jobs.json')
 const QUEUE_FILE = join(DATA_DIR, 'queue.json')
 const SCHEDULE_FILE = join(DATA_DIR, 'schedules.json')
 const GUARD_FILE = join(DATA_DIR, 'limit-guard.json')
@@ -318,7 +320,7 @@ async function buildCard(raw) {
     details: scanned ? { chat: (base.sideChatOf ? ownChat(scanned.state.chat, forkedAt(raw)) : scanned.state.chat).slice(-CHAT_ITEMS), toolCount: scanned.state.toolCalls, filesEdited: scanned.state.files.size } : null,
     usage: scanned ? usageOf(scanned.state) : null,
     subagents: scanned ? await subagentStore.summary(scanned.path) : null,
-    backgroundTasks: scanned ? sessionBackground(scanned.state.background, { nowMs: Date.now(), idleMs: Date.now() - scanned.info.mtimeMs }) : null,
+    backgroundTasks: scanned ? withDetached(sessionBackground(scanned.state.background, { nowMs: Date.now(), idleMs: Date.now() - scanned.info.mtimeMs }), raw.sessionId, Date.now()) : null,
     babysit: babysitBySession.get(raw.sessionId) ?? null,
     mrUrls: scanned ? sessionMrUrls(scanned.state) : [],
     live,
@@ -459,6 +461,7 @@ async function persistQueues() {
 async function loadStores() {
   await boardStore.load()
   babysitBySession = babysitSessions(await readMrBabysit())
+  indexJobs(plainObject(await readJson(JOBS_FILE, {})))
   const storedQueues = await readJson(QUEUE_FILE, {})
   for (const [id, queue] of Object.entries(storedQueues)) {
     if (SESSION_ID.test(id) && Array.isArray(queue.items)) queues.set(id, { items: queue.items, paused: Boolean(queue.paused) })
@@ -933,8 +936,77 @@ async function scannedSessions() {
   }).filter((entry) => entry.state)
 }
 
+const jobIo = {
+  alive: (pid) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch (error) {
+      return error.code === 'EPERM'
+    }
+  },
+  readText: (path) => {
+    try {
+      return readFileSync(path, 'utf8')
+    } catch {
+      return null
+    }
+  },
+  mtimeOf: (path) => {
+    try {
+      return statSync(path).mtimeMs
+    } catch {
+      return null
+    }
+  },
+}
+const finishedJobs = new Map()
+let jobsBySession = new Map()
+
+function indexJobs(store) {
+  const grouped = new Map()
+  for (const job of Object.values(store)) {
+    if (!job.sessionId) continue
+    grouped.set(job.sessionId, [...(grouped.get(job.sessionId) ?? []), job])
+  }
+  jobsBySession = grouped
+}
+
+function viewOfJob(job) {
+  const known = finishedJobs.get(job.id)
+  if (known) return known
+  const view = inspectJob(job, jobIo)
+  if (view.status !== 'running') finishedJobs.set(job.id, view)
+  return view
+}
+
+function detachedSummary(sessionId, nowMs) {
+  const shown = (jobsBySession.get(sessionId) ?? [])
+    .map((job) => ({ job, view: viewOfJob(job) }))
+    .filter(({ view }) => view.status === 'running' || (view.endedAt && nowMs - view.endedAt < 10 * 60_000))
+  return {
+    running: shown.filter(({ view }) => view.status === 'running').length,
+    tasks: shown.map(({ job, view }) => ({ id: job.id, kind: 'detached', label: job.name, status: view.status, startedAt: job.startedAt, endedAt: view.endedAt, exitCode: view.exitCode, eventCount: 0, lastEvent: null })),
+  }
+}
+
+function withDetached(summary, sessionId, nowMs) {
+  const extra = detachedSummary(sessionId, nowMs)
+  if (!extra.tasks.length) return summary
+  const tasks = [...extra.tasks, ...(summary?.tasks ?? [])]
+  return { running: (summary?.running ?? 0) + extra.running, tasks: tasks.slice(0, 8), hidden: (summary?.hidden ?? 0) + Math.max(0, tasks.length - 8) }
+}
+
 async function backgroundHistory() {
   const tasks = []
+  const nowMs = Date.now()
+  const summaries = new Map((await readRawSessions()).map((raw) => [raw.sessionId, toSummary(raw)]))
+  for (const [sessionId, jobs] of jobsBySession) {
+    const summary = summaries.get(sessionId)
+    if (!summary) continue
+    const session = { sessionId, title: summary.title, project: summary.project, cwd: summary.cwd, archived: summary.archived }
+    for (const job of jobs) tasks.push(jobTask(job, session, viewOfJob(job), nowMs))
+  }
   for (const { raw, state } of await scannedSessions()) {
     if (!state.background.tasks.size) continue
     const summary = toSummary(raw)
@@ -946,7 +1018,27 @@ async function backgroundHistory() {
   return { tasks, indexed: { done: indexStatus.done, total: indexStatus.total, running: indexStatus.running } }
 }
 
+async function detachedOutput(sessionId, taskId) {
+  const job = (jobsBySession.get(sessionId) ?? []).find((item) => item.id === taskId)
+  if (!job) return { available: false }
+  try {
+    const info = await stat(job.log)
+    const start = Math.max(0, info.size - OUTPUT_TAIL_BYTES)
+    const handle = await open(job.log, 'r')
+    try {
+      const buffer = Buffer.alloc(info.size - start)
+      await handle.read(buffer, 0, buffer.length, start)
+      return { available: true, size: info.size, truncated: start > 0, text: buffer.toString('utf8'), modifiedAt: info.mtimeMs }
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return { available: false }
+  }
+}
+
 async function backgroundOutput(sessionId, taskId) {
+  if (JOB_ID.test(taskId)) return detachedOutput(sessionId, taskId)
   const raw = await findRaw(sessionId)
   const path = raw ? transcriptPaths.get(raw.cliSessionId) : null
   const task = path ? scanStore.states.get(path)?.background.tasks.get(taskId) : null
@@ -1278,6 +1370,16 @@ const postRoutes = {
     if (!isMrUrl(body.url) || !isDeployState(body.state) || badSession) return json(res, 400, { error: 'bad request' })
     const { after } = await updateJson(MR_DEPLOY_FILE, {}, (stored) => recordDeploy(plainObject(stored), body.url, body, Date.now()))
     return json(res, 200, { ok: true, deploy: after[body.url] })
+  },
+  async '/api/jobs'(body, res) {
+    const parsed = parseJob(body)
+    if (parsed.error) return json(res, 400, { error: parsed.error })
+    const sessionId = parsed.job.sessionId ?? sessionForPids(parsed.job.ancestors, manager.trackedRuns())
+    if (!sessionId || !SESSION_ID.test(sessionId) || !(await findRaw(sessionId))) return json(res, 409, { error: 'could not tell which board session started this job' })
+    const { after } = await updateJson(JOBS_FILE, {}, (stored) => recordJob(plainObject(stored), { job: parsed.job, sessionId }, Date.now()))
+    indexJobs(after)
+    const job = Object.values(after).find((item) => item.pid === parsed.job.pid && item.log === parsed.job.log)
+    return json(res, 200, { ok: true, job })
   },
   async '/api/mrs/review'(body, res) {
     if (!isMrUrl(body.url) || !SESSION_ID.test(body.sessionId ?? '')) return json(res, 400, { error: 'bad request' })
