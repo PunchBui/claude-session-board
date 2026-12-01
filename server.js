@@ -61,6 +61,7 @@ import { createFlowSync } from './lib/flowsync.js'
 import { createExperimentScanner, buildExperiments, keysToCheck, parseStatusReport, recordStatus, applyPrefs, storeOf, isExperimentKey, experimentMilestones } from './lib/experiments.js'
 import { createImagineCache, findAsar, widgetPage } from './lib/imagine.js'
 import { runArgs } from './lib/visualize-mcp.js'
+import { guidanceArgs } from './lib/guidance.js'
 
 const PORT = Number(process.env.PORT ?? 4747)
 const HOST = '127.0.0.1'
@@ -1167,7 +1168,7 @@ const manager = createRunManager({
   runsFile: RUNS_FILE,
   transcriptPaths,
   openHandoff,
-  extraArgs: () => runArgs(Boolean(findAsar())),
+  extraArgs: () => [...runArgs(Boolean(findAsar())), ...guidanceArgs()],
   onPromptStart: (id, prompt) => babysitStore.update((current) => resumeAfterAnswer(current, id, prompt, Date.now())),
 })
 const pump = manager.pump
