@@ -58,6 +58,7 @@ import { sideChatParent, isSideChat, ownsLoops, isSpawnedTask, spawnedParent, ow
 import { jiraConfig, cleanBaseUrl, reusableToken, createJiraClient, mrUrlOf } from './lib/jira.js'
 import { buildFlow, reviewPattern, branchKeys, parseMilestoneInput, recordMilestone, recordLink } from './lib/flow.js'
 import { createFlowSync } from './lib/flowsync.js'
+import { kvRepoPattern, buildSwitches, refreshValues } from './lib/kvswitches.js'
 import { createExperimentScanner, buildExperiments, keysToCheck, parseStatusReport, recordStatus, applyPrefs, storeOf, isExperimentKey, experimentMilestones } from './lib/experiments.js'
 import { createImagineCache, findAsar, widgetPage } from './lib/imagine.js'
 import { runArgs } from './lib/visualize-mcp.js'
@@ -104,6 +105,9 @@ const FLOW_LINKS_FILE = join(DATA_DIR, 'flow-links.json')
 const EXP_SCAN_FILE = join(DATA_DIR, 'experiments-scan.json')
 const EXP_FILE = join(DATA_DIR, 'experiments.json')
 const EXP_RESCAN_MS = 10 * 60_000
+const KV_VALUES_FILE = join(DATA_DIR, 'kv-values.json')
+const KV_REPO = kvRepoPattern()
+const isKvMr = (mr) => KV_REPO.test(mr.project ?? '')
 const ADOPT_POLL_MS = 2000
 const CLAUDE_BIN = resolveClaudeBin({ configured: process.env.CLAUDE_BIN, home: homedir() })
 const REVIEW_CHANNEL_ENV = reviewChannelFrom(process.env.REVIEW_SLACK_CHANNEL)
@@ -869,14 +873,34 @@ const experimentScanner = createExperimentScanner({
   writeCache: (data) => writeJson(EXP_SCAN_FILE, data),
   run: glab,
   host: GITLAB_HOST,
+  isKv: isKvMr,
 })
 let experimentScanAt = 0
+let kvRefresh = null
+
+function refreshKvValues(switches, { force = false } = {}) {
+  if (!GITLAB_HOST || !switches.length) return null
+  kvRefresh ??= (async () => {
+    const cache = plainObject(await readJson(KV_VALUES_FILE, {}))
+    await writeJson(KV_VALUES_FILE, await refreshValues({ run: glab, host: GITLAB_HOST, switches, cache, now: Date.now(), force }))
+  })().catch(() => {}).finally(() => {
+    kvRefresh = null
+  })
+  return kvRefresh
+}
 
 async function experimentItems() {
   const data = await flowSync.get()
   const mine = (data.mrs ?? []).filter((mr) => mr.author && mr.author === data.me)
-  const [scans, deploys, stored] = await Promise.all([readJson(EXP_SCAN_FILE, {}), readMrDeploy(), readJson(EXP_FILE, {})])
-  return { data, mine, scans: plainObject(scans), stored, items: buildExperiments({ mrs: mine, scans: plainObject(scans), deploys, store: stored }) }
+  const [scans, deploys, stored, values] = await Promise.all([readJson(EXP_SCAN_FILE, {}), readMrDeploy(), readJson(EXP_FILE, {}), readJson(KV_VALUES_FILE, {})])
+  return {
+    data,
+    mine,
+    scans: plainObject(scans),
+    stored,
+    items: buildExperiments({ mrs: mine, scans: plainObject(scans), deploys, store: stored }),
+    switches: buildSwitches({ mrs: mine, scans: plainObject(scans), values: plainObject(values) }),
+  }
 }
 
 async function experimentsPage({ rescan = false } = {}) {
@@ -886,8 +910,9 @@ async function experimentsPage({ rescan = false } = {}) {
     experimentScanAt = Date.now()
     experimentScanner.start(authored)?.catch(() => {})
   }
-  const { data, mine, scans, stored, items } = await experimentItems()
+  const { data, mine, scans, stored, items, switches } = await experimentItems()
   const open = mine.filter((mr) => mr.state !== 'closed')
+  refreshKvValues(switches, { force: rescan })
   return {
     gitlab: Boolean(GITLAB_HOST),
     me: data.me ?? null,
@@ -900,6 +925,8 @@ async function experimentsPage({ rescan = false } = {}) {
     folder: homedir(),
     items,
     toCheck: keysToCheck(items),
+    switches,
+    kvRefreshing: Boolean(kvRefresh),
   }
 }
 
