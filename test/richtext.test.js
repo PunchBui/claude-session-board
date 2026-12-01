@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { splitFences } from '../public/richtext.js'
+import { splitFences, nestItems } from '../public/richtext.js'
 
 test('plain text stays one text part', () => {
   assert.deepEqual(splitFences('hello\nworld'), [{ type: 'text', text: 'hello\nworld' }])
@@ -66,4 +66,19 @@ test('headings, lists, quotes and rules', () => {
   assert.deepEqual(blocks.map((b) => b.type), ['heading', 'list', 'list', 'quote', 'rule'])
   assert.equal(blocks[1].items[1].depth, 1)
   assert.equal(blocks[2].ordered, true)
+})
+
+test('indented bullets nest under the numbered item above them', () => {
+  const [block] = parseBlocks('1. First\n  - detail a\n  - detail b\n2. Second\n  - detail c')
+  const tree = nestItems(block.items)
+  assert.deepEqual(tree.map((n) => n.text), ['First', 'Second'])
+  assert.deepEqual(tree[0].children.map((n) => [n.text, n.ordered]), [['detail a', false], ['detail b', false]])
+  assert.deepEqual(tree[1].children.map((n) => n.text), ['detail c'])
+})
+
+test('a jump of two levels still nests under the nearest shallower item', () => {
+  const [block] = parseBlocks('- top\n      - deep\n  - mid')
+  const tree = nestItems(block.items)
+  assert.equal(tree.length, 1)
+  assert.deepEqual(tree[0].children.map((n) => n.text), ['deep', 'mid'])
 })

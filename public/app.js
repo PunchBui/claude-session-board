@@ -1,6 +1,6 @@
 import { CONTEXT_CAUTION, CONTEXT_DANGER, contextLevel, diffAlerts } from './alerts.js'
 import { icon } from './icons.js'
-import { splitFences, parseBlocks } from './richtext.js'
+import { splitFences, parseBlocks, nestItems } from './richtext.js'
 import { newSessionIds } from './autofocus.js'
 import { listOps, phaseLabel } from './patch.js'
 import { warmthOf, warmthTip } from './warmth.js'
@@ -1204,6 +1204,18 @@ function codeBlock(part) {
   return wrap
 }
 
+function mdList(nodes, ordered) {
+  const list = document.createElement(ordered ? 'ol' : 'ul')
+  list.className = 'md-list'
+  for (const node of nodes) {
+    const li = document.createElement('li')
+    inline(li, node.text)
+    if (node.children.length) li.append(mdList(node.children, node.children[0].ordered))
+    list.append(li)
+  }
+  return list
+}
+
 function renderBlock(block) {
   if (block.type === 'heading') {
     const h = el('div', `md-h md-h${Math.min(block.level, 4)}`)
@@ -1216,17 +1228,7 @@ function renderBlock(block) {
     inline(q, block.text)
     return q
   }
-  if (block.type === 'list') {
-    const list = document.createElement(block.ordered ? 'ol' : 'ul')
-    list.className = 'md-list'
-    for (const item of block.items) {
-      const li = document.createElement('li')
-      if (item.depth) li.style.marginLeft = `${item.depth * 20}px`
-      inline(li, item.text)
-      list.append(li)
-    }
-    return list
-  }
+  if (block.type === 'list') return mdList(nestItems(block.items), block.ordered)
   if (block.type === 'table') {
     const scroll = el('div', 'md-table-wrap')
     const table = el('table', 'md-table')

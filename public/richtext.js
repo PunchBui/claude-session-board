@@ -83,7 +83,7 @@ export function parseBlocks(value) {
       const ordered = /^\s*\d/.test(line)
       const items = []
       while (i < lines.length && (m = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(lines[i])) && (m[1].length > 1 || /\d/.test(m[2][0]) === ordered)) {
-        items.push({ depth: Math.min(Math.floor(m[1].length / 2), 3), text: m[3] })
+        items.push({ depth: Math.min(Math.floor(m[1].length / 2), 3), ordered: /\d/.test(m[2][0]), text: m[3] })
         i++
       }
       i--
@@ -94,4 +94,16 @@ export function parseBlocks(value) {
   }
   flush()
   return blocks
+}
+
+export function nestItems(items) {
+  const roots = []
+  const stack = []
+  for (const item of items) {
+    const node = { text: item.text, ordered: item.ordered ?? false, children: [] }
+    while (stack.length && stack.at(-1).depth >= item.depth) stack.pop()
+    ;(stack.length ? stack.at(-1).node.children : roots).push(node)
+    stack.push({ depth: item.depth, node })
+  }
+  return roots
 }
