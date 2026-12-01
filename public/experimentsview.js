@@ -1,4 +1,4 @@
-import { STAGES, STAGE_LABEL, FILTERS, KINDS, KIND_LABEL, visibleItems, filterCounts, stageIndex, runBadge, outcomeBadge, recommendationText, platformTitle, checkView, checkPrompt, scanLine, shortRef } from './experiments.js'
+import { STAGES, STAGE_LABEL, FILTERS, KINDS, KIND_LABEL, visibleItems, filterCounts, stageIndex, runBadge, outcomeBadge, recommendationText, platformTitle, servingBadge, ENVS, visibleSwitches, switchNote, switchCounts, checkView, checkPrompt, scanLine, shortRef } from './experiments.js'
 
 const STORE_KEY = 'board.experiments'
 const KEY_INPUT = /^[A-Z][A-Z0-9]{1,9}-\d{1,7}(?:-[A-Z0-9]{1,20}){0,3}$/
@@ -28,11 +28,11 @@ const ago = (ms, now = Date.now()) => {
 const date = (ms) => (ms ? new Date(ms).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
 
 export function createExperimentsView(root, { postJson, openSession, reload }) {
-  const ui = { filter: 'open', kind: 'all', query: '', open: new Set(), busy: new Set(), message: null }
-  try { Object.assign(ui, JSON.parse(localStorage.getItem(STORE_KEY) || '{}'), { open: new Set(), busy: new Set(), message: null }) } catch {}
+  const ui = { filter: 'open', kind: 'all', env: 'all', removed: false, query: '', open: new Set(), openSwitches: new Set(), busy: new Set(), message: null }
+  try { Object.assign(ui, JSON.parse(localStorage.getItem(STORE_KEY) || '{}'), { open: new Set(), openSwitches: new Set(), busy: new Set(), message: null }) } catch {}
   let data = null
 
-  const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify({ filter: ui.filter, kind: ui.kind })) } catch {} }
+  const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify({ filter: ui.filter, kind: ui.kind, env: ui.env, removed: ui.removed })) } catch {} }
   const set = (change) => { Object.assign(ui, change); save(); render() }
 
   async function act(id, run) {
@@ -102,7 +102,7 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
   }
 
   function tools(counts) {
-    const input = h('input', { class: 'field', type: 'search', placeholder: 'Filter by key, constant, repository or MR', value: ui.query, autocomplete: 'off', oninput: (event) => { ui.query = event.target.value; renderRows() } })
+    const input = h('input', { class: 'field', type: 'search', placeholder: 'Filter by key, constant, repository or MR', value: ui.query, autocomplete: 'off', oninput: (event) => { ui.query = event.target.value; renderRows(); renderSwitchRows() } })
     const pills = h('div', { class: 'pills' }, FILTERS.map((filter) => h('button', { type: 'button', class: 'pill', 'aria-pressed': String(ui.filter === filter.id), onclick: () => set({ filter: filter.id }) }, `${filter.label} ${counts[filter.id]}`)))
     const keyInput = h('input', { class: 'field exp-track-key', placeholder: 'ABC-123', 'aria-label': 'Experiment key to track', autocomplete: 'off', spellcheck: 'false' })
     const form = h('form', { class: 'exp-track', onsubmit: (event) => {
@@ -135,11 +135,12 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
   function platformCell(item) {
     const run = runBadge(item)
     const outcome = outcomeBadge(item.status?.outcome)
+    const serving = servingBadge(item)
     const recommendation = recommendationText(item.status?.recommendation)
     const since = item.phase === 'running' ? item.status?.startedAt ?? item.status?.firstRunAt : null
     const extra = [since ? `${Math.max(0, Math.floor((Date.now() - since) / 86_400_000))}d` : null, recommendation ? `says ${recommendation.toLowerCase()}` : null].filter(Boolean).join(' · ')
     return h('div', { class: 'exp-platform' },
-      h('div', { class: 'exp-badges' }, h('span', { class: `exp-run ${run.tone}`, title: item.status?.status ?? run.label }, run.label), outcome ? h('span', { class: `exp-outcome ${outcome.tone}`, title: 'Outcome' }, outcome.label) : null),
+      h('div', { class: 'exp-badges' }, serving ? h('span', { class: `kv-value ${serving.tone}`, title: 'What users get from this kill switch now' }, serving.label) : null, h('span', { class: `exp-run ${run.tone}`, title: item.status?.status ?? run.label }, run.label), outcome ? h('span', { class: `exp-outcome ${outcome.tone}`, title: 'Outcome' }, outcome.label) : null),
       extra ? h('div', { class: 'exp-platform-extra' }, extra) : null)
   }
 
@@ -179,6 +180,67 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
 
   let body = null
   let empty = null
+  let switchBody = null
+  let switchEmpty = null
+
+  const valueBadge = (view, title) => (view ? h('span', { class: `kv-value ${view.tone}`, title: view.detail ?? title ?? null }, view.label) : h('span', { class: 'dim' }, '—'))
+
+  function switchSection() {
+    const switches = data.switches ?? []
+    if (!switches.length || ui.kind === 'experiment') return null
+    const counts = switchCounts(switches)
+    const envs = h('div', { class: 'seg', role: 'group', 'aria-label': 'Environment' }, ENVS.map(([id, label]) => h('button', { type: 'button', 'aria-pressed': String(ui.env === id), onclick: () => set({ env: id }) }, label)))
+    const summary = [`${counts.on} on`, `${counts.off} off`, counts.drift ? `${counts.drift} changed since your MR` : null, data.kvRefreshing ? 'reading values…' : null].filter(Boolean).join(' · ')
+    const removed = counts.removed ? h('button', { type: 'button', class: 'pill', 'aria-pressed': String(ui.removed), title: 'Switches your MRs set that are no longer in the repository', onclick: () => set({ removed: !ui.removed }) }, `Removed ${counts.removed}`) : null
+    switchBody = h('tbody')
+    switchEmpty = h('div', { class: 'empty', hidden: true }, 'No switch matches.')
+    return h('section', { class: 'kv-section' },
+      h('div', { class: 'page-head kv-head' }, h('h3', {}, 'KV switches'), h('div', { class: 'head-controls' }, h('span', { class: 'status-line kv-summary' }, summary), removed, envs)),
+      h('div', { class: 'sheet' }, h('div', { class: 'scroll-x' }, h('table', { class: 'kv-table' },
+        h('thead', {}, h('tr', {}, ['Switch', 'Env', 'Now', 'You set', '', 'Read'].map((label) => h('th', {}, label)))),
+        switchBody))),
+      switchEmpty)
+  }
+
+  function switchDetail(item) {
+    return h('div', { class: 'kv-detail' },
+      h('div', { class: 'kv-path' }, `${item.project} · ${item.path}`),
+      item.changes.map((change) => h('div', { class: 'kv-change' },
+        h('a', { href: change.url, target: '_blank', rel: 'noopener' }, shortRef(change.ref)),
+        ` ${change.state} · ${change.action}`,
+        change.previousView ? [' · ', valueBadge(change.previousView), ' → '] : ' · ',
+        change.view ? valueBadge(change.view) : h('span', { class: 'dim' }, 'value not in the diff'),
+        h('span', { class: 'dim' }, ` · ${change.title}`))),
+      item.current?.value && item.view?.tone === 'text' ? h('pre', { class: 'kv-raw' }, item.current.value) : null)
+  }
+
+  function renderSwitchRows() {
+    if (!switchBody) return
+    const rows = visibleSwitches(data.switches, ui)
+    switchBody.replaceChildren()
+    switchEmpty.hidden = rows.length > 0
+    for (const item of rows) {
+      const open = ui.openSwitches.has(item.id)
+      const note = switchNote(item)
+      const mrLink = (target, state) => h('a', { href: target.url, target: '_blank', rel: 'noopener', class: `exp-mr ${state}` }, shortRef(target.ref))
+      const yours = item.yours
+        ? h('div', { class: 'kv-yours' }, valueBadge(item.yours.view, 'Your MR changed it, but the diff does not hold the whole value'), mrLink(item.yours, 'merged'))
+        : item.pending.length ? h('div', { class: 'kv-yours' }, valueBadge(item.pending[0].view), mrLink(item.pending[0], 'opened')) : h('span', { class: 'dim' }, '—')
+      switchBody.append(h('tr', { class: `loop-row${item.current && !item.current.exists ? ' hidden-item' : ''}`, onclick: (event) => {
+        if (event.target.closest('a, button')) return
+        if (open) ui.openSwitches.delete(item.id)
+        else ui.openSwitches.add(item.id)
+        renderSwitchRows()
+      } },
+      h('td', {}, h('div', { class: 'row-title kv-name', title: item.path }, item.name), h('div', { class: 'exp-name', title: item.folder }, item.folder)),
+      h('td', {}, h('span', { class: `kv-env ${item.env}` }, item.env)),
+      h('td', {}, valueBadge(item.view)),
+      h('td', {}, yours),
+      h('td', {}, h('span', { class: `exp-next ${note.tone}` }, note.text)),
+      h('td', {}, h('span', { class: 'num' }, ago(item.current?.at)))))
+      if (open) switchBody.append(h('tr', { class: 'loop-detail-row' }, h('td', { colspan: '6' }, switchDetail(item))))
+    }
+  }
 
   function renderRows() {
     if (!body) return
@@ -225,16 +287,21 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
         h('thead', {}, h('tr', {}, ['Key', 'Next step', 'Stage', platformTitle(data.items), 'Added in', 'Removed in', 'Checked', ''].map((label) => h('th', {}, label)))),
         body))),
       empty,
-      h('div', { class: 'exp-foot' }, 'Keys are quoted string constants such as ', h('code', {}, '"ABC-123"'), ' added or removed outside test files in your merge requests. Status comes from the ', h('code', {}, '/csb-experiments'), ' skill, which reads the experiment platform and reports here; schedule it on the Schedule tab to keep it fresh.'),
+      switchSection(),
+      h('div', { class: 'exp-foot' }, 'Keys are quoted string constants such as ', h('code', {}, '"ABC-123"'), ' added or removed outside test files in your merge requests. Status comes from the ', h('code', {}, '/csb-experiments'), ' skill, which reads the experiment platform and reports here; schedule it on the Schedule tab to keep it fresh. KV switches are the value files your merge requests change in KV repositories; their current value is read from the default branch every 30 minutes while this page is open.'),
     ].filter(Boolean))
     renderRows()
+    renderSwitchRows()
   }
 
   return {
     update(next) {
       data = next
       if (!root.contains(document.activeElement) || document.activeElement?.tagName !== 'INPUT') render()
-      else renderRows()
+      else {
+        renderRows()
+        renderSwitchRows()
+      }
     },
     busy: () => ui.busy.size > 0,
     render,

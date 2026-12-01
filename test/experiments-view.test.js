@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { visibleItems, filterCounts, stageIndex, runBadge, outcomeBadge, recommendationText, platformTitle, checkView, checkPrompt, scanLine, shortRef, CHECK_STALL_MS } from '../public/experiments.js'
+import { visibleItems, filterCounts, stageIndex, runBadge, outcomeBadge, recommendationText, platformTitle, servingBadge, visibleSwitches, switchNote, switchCounts, checkView, checkPrompt, scanLine, shortRef, CHECK_STALL_MS } from '../public/experiments.js'
 
 const item = (key, over = {}) => ({ key, kind: 'experiment', name: null, file: null, stage: 'running', phase: 'running', next: { tone: 'wait', text: 'Running 2d' }, created: [], removed: [], hidden: false, status: null, ...over })
 
@@ -97,4 +97,40 @@ test('the scan line explains what was read', () => {
   assert.equal(scanLine({ gitlab: true, mrs: 10, scanned: 4, scan: { running: true, done: 2, total: 6 } }), 'Read 4 of 10 merge requests you opened in the last 180 days · reading diffs 2/6…')
   assert.equal(scanLine({ gitlab: true, mrs: 10, scanned: 10, scan: { running: false } }), 'Read 10 of 10 merge requests you opened in the last 180 days')
   assert.equal(shortRef('group/sub/app!42'), 'app!42')
+})
+
+test('a Calculon kill switch says what users get now', () => {
+  const ks = (phase, stage = 'decided') => servingBadge(item('A-1', { kind: 'killswitch', phase, stage }))
+  assert.deepEqual(ks('shipped'), { label: 'On · B for all', tone: 'on' })
+  assert.deepEqual(ks('running', 'running'), { label: 'Split A/B', tone: 'split' })
+  assert.deepEqual(ks('stopped'), { label: 'Off · A for all', tone: 'off' })
+  assert.deepEqual(ks('notStarted', 'live'), { label: 'Off · A for all', tone: 'off' })
+  assert.equal(ks('unchecked', 'live'), null)
+  assert.equal(ks('stopped', 'cleaned'), null)
+  assert.equal(servingBadge(item('A-1', { kind: 'experiment', phase: 'shipped' })), null)
+})
+
+const sw = (id, over = {}) => ({ id, env: 'prod', project: 'ops/consul-kv-prod', path: `global/team/${id}`, view: { label: 'On', tone: 'on' }, current: { value: 'true', exists: true, at: 1 }, yours: { view: { label: 'On', tone: 'on' } }, pending: [], changes: [{ ref: 'ops/consul-kv-prod!7', title: 'ABC-1 one child rollout' }], drift: null, error: null, ...over })
+
+test('switches filter by environment and text', () => {
+  const list = [sw('a'), sw('b', { env: 'qa' }), sw('c', { path: 'global/team/hotel-list', view: { label: '3 ids', tone: 'list' } })]
+  assert.deepEqual(visibleSwitches(list, { env: 'qa' }).map((entry) => entry.id), ['b'])
+  assert.deepEqual(visibleSwitches(list, { query: 'hotel-list' }).map((entry) => entry.id), ['c'])
+  assert.deepEqual(visibleSwitches(list, { query: 'one child' }).length, 3)
+  assert.deepEqual(visibleSwitches(undefined), [])
+  const gone = [sw('a'), sw('b', { current: { exists: false } })]
+  assert.deepEqual(visibleSwitches(gone).map((entry) => entry.id), ['a'])
+  assert.deepEqual(visibleSwitches(gone, { removed: true }).map((entry) => entry.id), ['a', 'b'])
+})
+
+test('the switch note puts drift first', () => {
+  assert.deepEqual(switchNote(sw('a', { drift: 'changed' })), { tone: 'act', text: 'Changed since your MR' })
+  assert.deepEqual(switchNote(sw('a', { drift: 'deleted' })), { tone: 'dim', text: 'Removed since your MR' })
+  assert.deepEqual(switchNote(sw('a', { drift: 'back' })), { tone: 'act', text: 'Back after you deleted it' })
+  assert.deepEqual(switchNote(sw('a', { pending: [{ view: { label: '50' } }] })), { tone: 'wait', text: 'MR open: → 50' })
+  assert.deepEqual(switchNote(sw('a', { yours: null })), { tone: 'wait', text: 'Not merged yet' })
+  assert.deepEqual(switchNote(sw('a', { current: null })), { tone: 'dim', text: 'Reading…' })
+  assert.deepEqual(switchNote(sw('a', { current: null, error: '403' })), { tone: 'dim', text: 'Could not read: 403' })
+  assert.deepEqual(switchNote(sw('a')), { tone: 'ok', text: 'As you set it' })
+  assert.deepEqual(switchCounts([sw('a'), sw('b', { view: { tone: 'off' }, drift: 'changed' }), sw('c', { view: null }), sw('d', { view: { tone: 'none' }, current: { exists: false }, drift: 'deleted' })]), { on: 1, off: 1, drift: 1, removed: 1 })
 })

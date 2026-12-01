@@ -1708,3 +1708,31 @@
     .exp-detail-box { grid-template-columns: 1fr; }
     .exp-detail { grid-row: auto; }
   }
+  .kv-section { margin-top: 28px; }
+  .kv-head { margin-bottom: 10px; }
+  .kv-head h3 { margin: 0; font: 500 18px/1.2 var(--serif); }
+  .kv-summary { margin: 0; }
+  .kv-head .pill { padding: 2px 12px; }
+  .kv-table .hidden-item { opacity: .55; }
+  .kv-table { min-width: 900px; }
+  .kv-table th:nth-child(1) { width: 320px; }
+  .kv-table th:nth-child(2) { width: 70px; }
+  .kv-table th:nth-child(3) { width: 130px; }
+  .kv-table th:nth-child(4) { width: 200px; }
+  .kv-table th:nth-child(5) { width: 200px; }
+  .kv-table th:nth-child(6) { width: 80px; }
+  .kv-name { font: 600 13px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kv-env { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+  .kv-env.prod { color: var(--danger); }
+  .kv-value { display: inline-block; font: 600 11px var(--mono); padding: 2px 8px; border-radius: 999px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; background: var(--surface-2); color: var(--text); }
+  .kv-value.on { color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }
+  .kv-value.off { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+  .kv-value.split { color: var(--text); background: color-mix(in srgb, var(--caution) 30%, transparent); }
+  .kv-value.number, .kv-value.list { color: var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); }
+  .kv-value.none, .kv-value.empty { color: var(--faint); }
+  .kv-yours { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .exp-next.ok { color: var(--ok); }
+  .kv-detail { padding: 12px 18px; display: grid; gap: 6px; font-size: 12px; }
+  .kv-path { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .kv-change a { font-family: var(--mono); color: var(--info); }
+  .kv-raw { margin: 4px 0 0; padding: 8px 10px; background: var(--surface-2); border-radius: 8px; font: 11px/1.45 var(--mono); max-height: 220px; overflow: auto; white-space: pre-wrap; }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { kvRepoPattern, isValuePath, fileValue, kvFromDiff, envOf, valueView, valueHash, needsValue, loadValue, refreshValues, buildSwitches, switchId, VALUE_TTL_MS } from '../lib/kvswitches.js'
+import { kvRepoPattern, isValuePath, fileValue, kvFromDiff, envOf, valueView, valueHash, needsValue, staleSwitches, loadValue, refreshValues, buildSwitches, switchId, VALUE_TTL_MS } from '../lib/kvswitches.js'
 import { needsScan, scanMrs, SCAN_VERSION } from '../lib/experiments.js'
 
 const PROD = 'ops/consul-kv/consul-kv-prod'
@@ -103,6 +103,8 @@ test('values are refreshed when stale, and a failed read keeps the last value', 
   assert.equal(next.a.value, 'false')
   assert.deepEqual([next.b.value, next.b.error], ['true', 'timeout'])
   assert.deepEqual([next.c.value, next.c.at], ['2', now])
+  assert.deepEqual(staleSwitches(switches, cache, { now }).map((item) => item.id), ['b', 'c'])
+  assert.equal(staleSwitches(switches, cache, { now, force: true }).length, 3)
   const forced = await refreshValues({ run, host: 'h', switches: switches.slice(0, 1), cache, now, force: true })
   assert.equal(forced.a.value, '2')
 })

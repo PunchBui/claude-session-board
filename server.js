@@ -58,7 +58,7 @@ import { sideChatParent, isSideChat, ownsLoops, isSpawnedTask, spawnedParent, ow
 import { jiraConfig, cleanBaseUrl, reusableToken, createJiraClient, mrUrlOf } from './lib/jira.js'
 import { buildFlow, reviewPattern, branchKeys, parseMilestoneInput, recordMilestone, recordLink } from './lib/flow.js'
 import { createFlowSync } from './lib/flowsync.js'
-import { kvRepoPattern, buildSwitches, refreshValues } from './lib/kvswitches.js'
+import { kvRepoPattern, buildSwitches, refreshValues, staleSwitches } from './lib/kvswitches.js'
 import { createExperimentScanner, buildExperiments, keysToCheck, parseStatusReport, recordStatus, applyPrefs, storeOf, isExperimentKey, experimentMilestones } from './lib/experiments.js'
 import { createImagineCache, findAsar, widgetPage } from './lib/imagine.js'
 import { runArgs } from './lib/visualize-mcp.js'
@@ -878,8 +878,8 @@ const experimentScanner = createExperimentScanner({
 let experimentScanAt = 0
 let kvRefresh = null
 
-function refreshKvValues(switches, { force = false } = {}) {
-  if (!GITLAB_HOST || !switches.length) return null
+function refreshKvValues(switches, values, { force = false } = {}) {
+  if (!GITLAB_HOST || !staleSwitches(switches, values, { force }).length) return null
   kvRefresh ??= (async () => {
     const cache = plainObject(await readJson(KV_VALUES_FILE, {}))
     await writeJson(KV_VALUES_FILE, await refreshValues({ run: glab, host: GITLAB_HOST, switches, cache, now: Date.now(), force }))
@@ -899,6 +899,7 @@ async function experimentItems() {
     scans: plainObject(scans),
     stored,
     items: buildExperiments({ mrs: mine, scans: plainObject(scans), deploys, store: stored }),
+    values: plainObject(values),
     switches: buildSwitches({ mrs: mine, scans: plainObject(scans), values: plainObject(values) }),
   }
 }
@@ -910,9 +911,9 @@ async function experimentsPage({ rescan = false } = {}) {
     experimentScanAt = Date.now()
     experimentScanner.start(authored)?.catch(() => {})
   }
-  const { data, mine, scans, stored, items, switches } = await experimentItems()
+  const { data, mine, scans, stored, items, switches, values } = await experimentItems()
   const open = mine.filter((mr) => mr.state !== 'closed')
-  refreshKvValues(switches, { force: rescan })
+  refreshKvValues(switches, values, { force: rescan })
   return {
     gitlab: Boolean(GITLAB_HOST),
     me: data.me ?? null,

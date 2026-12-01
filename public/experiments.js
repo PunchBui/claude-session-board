@@ -117,3 +117,40 @@ export function platformTitle(items) {
   const name = items.find((item) => item.status?.platform)?.status.platform
   return name ? name[0].toUpperCase() + name.slice(1) : 'Platform'
 }
+
+export function servingBadge(item) {
+  if (item.kind !== 'killswitch' || item.stage === 'cleaned') return null
+  if (item.phase === 'shipped') return { label: 'On · B for all', tone: 'on' }
+  if (item.phase === 'running') return { label: 'Split A/B', tone: 'split' }
+  if (item.phase === 'stopped' || item.phase === 'notStarted') return { label: 'Off · A for all', tone: 'off' }
+  return null
+}
+
+export const ENVS = [['all', 'All'], ['prod', 'Prod'], ['qa', 'QA']]
+
+export const isRemoved = (item) => Boolean(item.current && !item.current.exists)
+
+export function visibleSwitches(switches = [], { env = 'all', query = '', removed = false } = {}) {
+  const needle = query.trim().toLowerCase()
+  return switches.filter((item) => (removed || !isRemoved(item)) && (env === 'all' || item.env === env) && (!needle || [item.path, item.project, item.view?.label, ...item.changes.map((change) => `${change.ref} ${change.title}`)].filter(Boolean).join(' ').toLowerCase().includes(needle)))
+}
+
+export function switchNote(item) {
+  if (item.error && !item.current) return { tone: 'dim', text: `Could not read: ${item.error}` }
+  if (item.drift === 'changed') return { tone: 'act', text: 'Changed since your MR' }
+  if (item.drift === 'deleted') return { tone: 'dim', text: 'Removed since your MR' }
+  if (item.drift === 'back') return { tone: 'act', text: 'Back after you deleted it' }
+  if (item.pending.length) return { tone: 'wait', text: `MR open${item.pending[0].view ? `: → ${item.pending[0].view.label}` : ''}` }
+  if (!item.yours) return { tone: 'wait', text: 'Not merged yet' }
+  if (!item.current) return { tone: 'dim', text: 'Reading…' }
+  return { tone: 'ok', text: 'As you set it' }
+}
+
+export function switchCounts(switches = []) {
+  return {
+    on: switches.filter((item) => item.view?.tone === 'on').length,
+    off: switches.filter((item) => item.view?.tone === 'off').length,
+    drift: switches.filter((item) => item.drift === 'changed' || item.drift === 'back').length,
+    removed: switches.filter(isRemoved).length,
+  }
+}
