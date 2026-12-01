@@ -40,7 +40,7 @@ export const CHECK_STALL_MS = 20 * 60_000
 
 export const shortRef = (ref) => String(ref ?? '').split('/').pop()
 
-const haystack = (item) => [item.key, item.name, item.file, item.ticket, item.status?.name, ...item.created.map((mr) => `${mr.ref} ${mr.title}`), ...item.removed.map((mr) => `${mr.ref} ${mr.title}`)].filter(Boolean).join(' ').toLowerCase()
+const haystack = (item) => [item.key, item.name, item.file, item.ticket, item.status?.name, item.status?.status, item.status?.outcome, item.status?.recommendation, ...item.created.map((mr) => `${mr.ref} ${mr.title}`), ...item.removed.map((mr) => `${mr.ref} ${mr.title}`)].filter(Boolean).join(' ').toLowerCase()
 
 export function visibleItems(items, { filter = 'open', kind = 'all', query = '' } = {}) {
   const test = (FILTERS.find((item) => item.id === filter) ?? FILTERS[0]).test
@@ -55,13 +55,6 @@ export function filterCounts(items, kind = 'all') {
 
 export function stageIndex(stage) {
   return STAGES.findIndex((item) => item.id === stage)
-}
-
-export function platformLine(item) {
-  const status = item.status
-  if (!status) return PHASE_LABEL.unchecked
-  if (status.found === false) return PHASE_LABEL.missing
-  return [status.status ?? PHASE_LABEL[item.phase], status.outcome && status.outcome !== status.status ? status.outcome : null].filter(Boolean).join(' · ')
 }
 
 export function checkView(check, now = Date.now()) {
@@ -85,4 +78,42 @@ export function scanLine(data) {
   const base = `Read ${data.scanned} of ${data.mrs} merge requests you opened in the last 180 days`
   if (data.scan?.running) return `${base} · reading diffs ${data.scan.done}/${data.scan.total}…`
   return data.scan?.error ? `${base} · last scan failed: ${data.scan.error}` : base
+}
+
+const RUN_STATES = [
+  [/main run/, 'Main run', 'running'],
+  [/eval run/, 'Eval run', 'running'],
+  [/b set to 100|100%/, 'B 100%', 'shipped'],
+  [/stopped/, 'Stopped', 'stopped'],
+  [/no runs|not started/, 'Not started', 'idle'],
+]
+
+export function runBadge(item) {
+  const status = item.status
+  if (!status) return { label: 'Not checked', tone: 'none' }
+  if (status.found === false) return { label: 'Not found', tone: 'none' }
+  const raw = String(status.status ?? '').toLowerCase()
+  const match = RUN_STATES.find(([pattern]) => pattern.test(raw))
+  if (match) return { label: match[1], tone: match[2] }
+  if (status.isActive) return { label: status.status ?? 'Running', tone: 'running' }
+  return { label: status.status ?? 'Unknown', tone: 'idle' }
+}
+
+export function outcomeBadge(outcome) {
+  const text = typeof outcome === 'string' ? outcome.trim() : ''
+  if (!text) return null
+  if (/win|flm/i.test(text)) return { label: text, tone: 'win' }
+  if (/los|bug|panic/i.test(text)) return { label: text, tone: 'loss' }
+  if (/flat/i.test(text)) return { label: text, tone: 'flat' }
+  return { label: text, tone: 'other' }
+}
+
+export function recommendationText(value) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  return text && !/^no result$/i.test(text) ? text : null
+}
+
+export function platformTitle(items) {
+  const name = items.find((item) => item.status?.platform)?.status.platform
+  return name ? name[0].toUpperCase() + name.slice(1) : 'Platform'
 }

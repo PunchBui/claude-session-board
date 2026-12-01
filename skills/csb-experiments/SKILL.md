@@ -33,7 +33,7 @@ Map the exact match to one report item:
 | `key` | the key you looked up |
 | `found` | `true` |
 | `platformId` | `experimentId` |
-| `platform` | the MCP server's name, for example the part after `mcp__` in the tool name |
+| `platform` | always: the MCP server's name, the part after `mcp__` in the tool name (the page names its column after it) |
 | `name` | `experimentName` |
 | `category` | `experimentCategory` (for example `Kill Switch`, `Experiment`) |
 | `status` | `currentStatus` (`not started`, `no runs`, `in eval run`, `in main run`, `B set to 100%`, `stopped`) |
@@ -60,7 +60,7 @@ Post every item in one request (at most 200; split larger lists into several req
 ```bash
 curl -s -X POST http://localhost:4747/api/experiments/status \
   -H 'content-type: application/json' -H 'origin: http://localhost:4747' \
-  -d '{"state":"done","note":"checked 12 keys","items":[{"key":"ABC-1274","found":true,"category":"Kill Switch","status":"B set to 100%","isActive":false,"outcome":"Flat - B","url":"https://platform.example.com/#/experiment/1/run/2","firstRunAt":"2026-11-26 17:49:00.000+0700"}]}'
+  -d '{"state":"done","note":"checked 12 keys","items":[{"key":"ABC-1274","found":true,"platform":"lab","category":"Kill Switch","status":"B set to 100%","isActive":false,"outcome":"Flat - B","url":"https://platform.example.com/#/experiment/1/run/2","firstRunAt":"2026-11-26 17:49:00.000+0700"}]}'
 ```
 
 Use `"state":"failed"` with a note when the platform could not be read at all. The board answers `400` with the reason when an item is malformed: fix it and send again.

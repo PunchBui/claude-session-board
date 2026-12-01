@@ -1648,11 +1648,11 @@
   .exp-message { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; margin-bottom: 12px; border-radius: 10px; font-size: 13px; border: 1px solid var(--line); background: var(--surface); }
   .exp-message.ok { border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
   .exp-message.bad { border-color: color-mix(in srgb, var(--danger) 50%, transparent); color: var(--danger); }
-  .exp-table { min-width: 1120px; }
+  .exp-table { min-width: 1150px; }
   .exp-table th:nth-child(1) { width: 250px; }
   .exp-table th:nth-child(2) { width: 190px; }
   .exp-table th:nth-child(3) { width: 110px; }
-  .exp-table th:nth-child(4) { width: 150px; }
+  .exp-table th:nth-child(4) { width: 180px; }
   .exp-table th:nth-child(5), .exp-table th:nth-child(6) { width: 140px; }
   .exp-table th:nth-child(7) { width: 80px; }
   .exp-table th:nth-child(8) { width: 150px; }
@@ -1671,10 +1671,19 @@
   .exp-stage i.now.decided { background: var(--accent); }
   .exp-stage i.now.cleaned { background: var(--ok); }
   .exp-stage-label { font-size: 12px; color: var(--muted); margin-top: 5px; }
-  .exp-phase { font-size: 12px; color: var(--muted); }
-  .exp-phase.running { color: var(--text); background: color-mix(in srgb, var(--caution) 28%, transparent); padding: 1px 6px; border-radius: 6px; }
-  .exp-phase.shipped, .exp-phase.stopped { color: var(--text); font-weight: 500; }
-  .exp-phase.missing, .exp-phase.unchecked { color: var(--faint); }
+  .exp-platform { display: grid; gap: 4px; }
+  .exp-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+  .exp-run, .exp-outcome { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .exp-run.running { color: var(--text); background: color-mix(in srgb, var(--caution) 32%, transparent); }
+  .exp-run.shipped { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+  .exp-run.stopped { color: var(--muted); background: var(--surface-2); }
+  .exp-run.idle { color: var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); }
+  .exp-run.none { color: var(--faint); font-weight: 500; padding-left: 0; }
+  .exp-outcome { border: 1px solid var(--line); font-weight: 500; color: var(--muted); }
+  .exp-outcome.win { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+  .exp-outcome.loss { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+  .exp-outcome.flat { color: var(--text); }
+  .exp-platform-extra { font-size: 11px; color: var(--faint); }
   .exp-mrs { display: flex; flex-wrap: wrap; gap: 4px 8px; }
   .exp-mr { font: 12px var(--mono); color: var(--info); text-decoration: none; white-space: nowrap; }
   .exp-mr:hover { text-decoration: underline; }

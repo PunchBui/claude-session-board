@@ -1,4 +1,4 @@
-import { STAGES, STAGE_LABEL, FILTERS, KINDS, KIND_LABEL, visibleItems, filterCounts, stageIndex, platformLine, checkView, checkPrompt, scanLine, shortRef } from './experiments.js'
+import { STAGES, STAGE_LABEL, FILTERS, KINDS, KIND_LABEL, visibleItems, filterCounts, stageIndex, runBadge, outcomeBadge, recommendationText, platformTitle, checkView, checkPrompt, scanLine, shortRef } from './experiments.js'
 
 const STORE_KEY = 'board.experiments'
 const KEY_INPUT = /^[A-Z][A-Z0-9]{1,9}-\d{1,7}(?:-[A-Z0-9]{1,20}){0,3}$/
@@ -132,6 +132,17 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
     return h('div', {}, h('div', { class: 'exp-key-line' }, key, h('span', { class: `exp-kind ${item.kind}` }, KIND_LABEL[item.kind])), item.name ? h('div', { class: 'exp-name', title: item.name }, item.name) : null)
   }
 
+  function platformCell(item) {
+    const run = runBadge(item)
+    const outcome = outcomeBadge(item.status?.outcome)
+    const recommendation = recommendationText(item.status?.recommendation)
+    const since = item.phase === 'running' ? item.status?.startedAt ?? item.status?.firstRunAt : null
+    const extra = [since ? `${Math.max(0, Math.floor((Date.now() - since) / 86_400_000))}d` : null, recommendation ? `says ${recommendation.toLowerCase()}` : null].filter(Boolean).join(' · ')
+    return h('div', { class: 'exp-platform' },
+      h('div', { class: 'exp-badges' }, h('span', { class: `exp-run ${run.tone}`, title: item.status?.status ?? run.label }, run.label), outcome ? h('span', { class: `exp-outcome ${outcome.tone}`, title: 'Outcome' }, outcome.label) : null),
+      extra ? h('div', { class: 'exp-platform-extra' }, extra) : null)
+  }
+
   function actions(item) {
     const checking = ui.busy.has(`check:${item.key}`)
     const busy = ui.busy.has(`pref:${item.key}`)
@@ -185,7 +196,7 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
       h('td', {}, keyCell(item)),
       h('td', {}, item.next ? h('span', { class: `exp-next ${item.next.tone}` }, item.next.text) : h('span', { class: 'dim' }, 'Done')),
       h('td', {}, stageBar(item)),
-      h('td', {}, h('span', { class: `exp-phase ${item.phase}` }, platformLine(item))),
+      h('td', {}, platformCell(item)),
       h('td', {}, mrLinks(item.created)),
       h('td', {}, mrLinks(item.removed)),
       h('td', {}, h('span', { class: 'num' }, ago(item.status?.at))),
@@ -211,7 +222,7 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
       cards(counts),
       tools(counts),
       h('div', { class: 'sheet' }, h('div', { class: 'scroll-x' }, h('table', { class: 'exp-table' },
-        h('thead', {}, h('tr', {}, ['Key', 'Next step', 'Stage', 'Platform', 'Added in', 'Removed in', 'Checked', ''].map((label) => h('th', {}, label)))),
+        h('thead', {}, h('tr', {}, ['Key', 'Next step', 'Stage', platformTitle(data.items), 'Added in', 'Removed in', 'Checked', ''].map((label) => h('th', {}, label)))),
         body))),
       empty,
       h('div', { class: 'exp-foot' }, 'Keys are quoted string constants such as ', h('code', {}, '"ABC-123"'), ' added or removed outside test files in your merge requests. Status comes from the ', h('code', {}, '/csb-experiments'), ' skill, which reads the experiment platform and reports here; schedule it on the Schedule tab to keep it fresh.'),

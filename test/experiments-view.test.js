@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { visibleItems, filterCounts, stageIndex, platformLine, checkView, checkPrompt, scanLine, shortRef, CHECK_STALL_MS } from '../public/experiments.js'
+import { visibleItems, filterCounts, stageIndex, runBadge, outcomeBadge, recommendationText, platformTitle, checkView, checkPrompt, scanLine, shortRef, CHECK_STALL_MS } from '../public/experiments.js'
 
 const item = (key, over = {}) => ({ key, kind: 'experiment', name: null, file: null, stage: 'running', phase: 'running', next: { tone: 'wait', text: 'Running 2d' }, created: [], removed: [], hidden: false, status: null, ...over })
 
@@ -37,12 +37,44 @@ test('counts follow the chosen kind', () => {
   assert.equal(filterCounts(ITEMS, 'killswitch').open, 1)
 })
 
-test('stages are ordered and the platform line reads naturally', () => {
+test('stages are ordered', () => {
   assert.deepEqual(['review', 'merged', 'live', 'running', 'decided', 'cleaned', null].map(stageIndex), [0, 1, 2, 3, 4, 5, -1])
-  assert.equal(platformLine(item('A-1', { status: null })), 'Not checked')
-  assert.equal(platformLine(item('A-1', { status: { found: false } })), 'Not found')
-  assert.equal(platformLine(item('A-1', { status: { found: true, status: 'stopped', outcome: 'Flat - B' } })), 'stopped · Flat - B')
-  assert.equal(platformLine(item('A-1', { phase: 'running', status: { found: true } })), 'Running')
+})
+
+test('the run badge names the platform run state', () => {
+  const badge = (status) => runBadge(item('A-1', { status }))
+  assert.deepEqual(badge(null), { label: 'Not checked', tone: 'none' })
+  assert.deepEqual(badge({ found: false }), { label: 'Not found', tone: 'none' })
+  assert.deepEqual(badge({ found: true, status: 'in main run' }), { label: 'Main run', tone: 'running' })
+  assert.deepEqual(badge({ found: true, status: 'in eval run' }), { label: 'Eval run', tone: 'running' })
+  assert.deepEqual(badge({ found: true, status: 'B set to 100%' }), { label: 'B 100%', tone: 'shipped' })
+  assert.deepEqual(badge({ found: true, status: 'stopped' }), { label: 'Stopped', tone: 'stopped' })
+  assert.deepEqual(badge({ found: true, status: 'no runs' }), { label: 'Not started', tone: 'idle' })
+  assert.deepEqual(badge({ found: true, status: 'ramping', isActive: true }), { label: 'ramping', tone: 'running' })
+  assert.deepEqual(badge({ found: true }), { label: 'Unknown', tone: 'idle' })
+})
+
+test('the outcome badge is coloured by result and a blank recommendation is dropped', () => {
+  assert.deepEqual(outcomeBadge('Flat - B'), { label: 'Flat - B', tone: 'flat' })
+  assert.deepEqual(outcomeBadge('Flat - OFF'), { label: 'Flat - OFF', tone: 'flat' })
+  assert.deepEqual(outcomeBadge('Statistical win'), { label: 'Statistical win', tone: 'win' })
+  assert.deepEqual(outcomeBadge('Panic stop'), { label: 'Panic stop', tone: 'loss' })
+  assert.deepEqual(outcomeBadge('Control'), { label: 'Control', tone: 'other' })
+  assert.equal(outcomeBadge(null), null)
+  assert.equal(recommendationText('NO RESULT'), null)
+  assert.equal(recommendationText('INTEGRATE'), 'INTEGRATE')
+  assert.equal(recommendationText(undefined), null)
+})
+
+test('the column is named after the platform that reported', () => {
+  assert.equal(platformTitle([item('A-1'), item('A-2', { status: { platform: 'lab' } })]), 'Lab')
+  assert.equal(platformTitle([item('A-1')]), 'Platform')
+})
+
+test('the text filter also matches the platform status and outcome', () => {
+  const items = [item('A-1', { status: { status: 'in main run', outcome: null } }), item('A-2', { status: { status: 'stopped', outcome: 'Flat - B' } })]
+  assert.deepEqual(visibleItems(items, { filter: 'all', query: 'main run' }).map((entry) => entry.key), ['A-1'])
+  assert.deepEqual(visibleItems(items, { filter: 'all', query: 'flat - b' }).map((entry) => entry.key), ['A-2'])
 })
 
 test('a check that stops reporting is shown as stalled', () => {
