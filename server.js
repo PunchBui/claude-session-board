@@ -58,6 +58,7 @@ import { sideChatParent, isSideChat, ownsLoops, isSpawnedTask, spawnedParent, ow
 import { jiraConfig, cleanBaseUrl, reusableToken, createJiraClient, mrUrlOf } from './lib/jira.js'
 import { buildFlow, reviewPattern, branchKeys, parseMilestoneInput, recordMilestone, recordLink } from './lib/flow.js'
 import { createFlowSync } from './lib/flowsync.js'
+import { createExperimentScanner, buildExperiments, keysToCheck, parseStatusReport, recordStatus, applyPrefs, storeOf, isExperimentKey, experimentMilestones } from './lib/experiments.js'
 import { createImagineCache, findAsar, widgetPage } from './lib/imagine.js'
 import { runArgs } from './lib/visualize-mcp.js'
 
@@ -97,6 +98,9 @@ const FLOW_CACHE_FILE = join(DATA_DIR, 'flow-cache.json')
 const MR_EVENTS_FILE = join(DATA_DIR, 'mr-events.json')
 const FLOW_MILESTONES_FILE = join(DATA_DIR, 'flow-milestones.json')
 const FLOW_LINKS_FILE = join(DATA_DIR, 'flow-links.json')
+const EXP_SCAN_FILE = join(DATA_DIR, 'experiments-scan.json')
+const EXP_FILE = join(DATA_DIR, 'experiments.json')
+const EXP_RESCAN_MS = 10 * 60_000
 const ADOPT_POLL_MS = 2000
 const CLAUDE_BIN = resolveClaudeBin({ configured: process.env.CLAUDE_BIN, home: homedir() })
 const REVIEW_CHANNEL_ENV = reviewChannelFrom(process.env.REVIEW_SLACK_CHANNEL)
@@ -113,7 +117,7 @@ for (const host of REMOTE_HOSTS) ALLOWED_ORIGINS.add(`https://${host}`)
 const loginLimiter = createLoginLimiter()
 // Static files the browser fetches without cookies (install prompt, icons). They hold nothing private.
 const PUBLIC_ASSETS = new Set(['/manifest.webmanifest', '/favicon.png', '/favicon.svg', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png'])
-const PAGES = new Set(['/', '/focus', '/loops', '/background', '/mrs', '/flow', '/search', '/usage', '/skills', '/schedule'])
+const PAGES = new Set(['/', '/focus', '/loops', '/background', '/mrs', '/flow', '/search', '/usage', '/skills', '/schedule', '/experiments'])
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
 const ALIASES = { 'favicon.ico': 'favicon.png' }
 const ACTIVE_WINDOW_MS = 20_000
@@ -836,6 +840,50 @@ async function flowPage({ force = false } = {}) {
   }
 }
 
+const experimentScanner = createExperimentScanner({
+  readCache: async () => plainObject(await readJson(EXP_SCAN_FILE, {})),
+  writeCache: (data) => writeJson(EXP_SCAN_FILE, data),
+  run: glab,
+  host: GITLAB_HOST,
+})
+let experimentScanAt = 0
+
+async function experimentItems() {
+  const data = await flowSync.get()
+  const mine = (data.mrs ?? []).filter((mr) => mr.author && mr.author === data.me)
+  const [scans, deploys, stored] = await Promise.all([readJson(EXP_SCAN_FILE, {}), readMrDeploy(), readJson(EXP_FILE, {})])
+  return { data, mine, scans: plainObject(scans), stored, items: buildExperiments({ mrs: mine, scans: plainObject(scans), deploys, store: stored }) }
+}
+
+async function experimentsPage({ rescan = false } = {}) {
+  const first = await flowSync.get()
+  const authored = (first.mrs ?? []).filter((mr) => mr.author && mr.author === first.me)
+  if (authored.length && !experimentScanner.status().running && (rescan || Date.now() - experimentScanAt > EXP_RESCAN_MS)) {
+    experimentScanAt = Date.now()
+    experimentScanner.start(authored)?.catch(() => {})
+  }
+  const { data, mine, scans, stored, items } = await experimentItems()
+  const open = mine.filter((mr) => mr.state !== 'closed')
+  return {
+    gitlab: Boolean(GITLAB_HOST),
+    me: data.me ?? null,
+    gitlabError: data.gitlabError ?? null,
+    mrsLoading: Boolean(data.refreshing) && !mine.length,
+    mrs: open.length,
+    scanned: open.filter((mr) => scans[mr.url] && !scans[mr.url].error).length,
+    scan: experimentScanner.status(),
+    check: storeOf(stored).check,
+    folder: homedir(),
+    items,
+    toCheck: keysToCheck(items),
+  }
+}
+
+async function recordExperimentMilestones() {
+  const { items } = await experimentItems()
+  await updateJson(FLOW_MILESTONES_FILE, {}, (stored) => experimentMilestones(items, plainObject(stored)).reduce((store, milestone) => recordMilestone(store, milestone, Date.now()), plainObject(stored)))
+}
+
 const FOLDER_WAIT_MS = 1500
 let lastFolders = new Map()
 const remoteOf = createRemoteCache({ read: originUrl })
@@ -1234,6 +1282,23 @@ const postRoutes = {
     if (!isMrUrl(body.url) || !SESSION_ID.test(body.sessionId ?? '')) return json(res, 400, { error: 'bad request' })
     const { after } = await updateJson(MR_REVIEW_FILE, {}, (stored) => recordReview(plainObject(stored), body.url, body.sessionId, Date.now()))
     return json(res, 200, { ok: true, review: after[body.url] })
+  },
+  async '/api/experiments/status'(body, res) {
+    const report = parseStatusReport(body)
+    if (report.error) return json(res, 400, { error: report.error })
+    const { after } = await updateJson(EXP_FILE, {}, (stored) => recordStatus(stored, report, Date.now()))
+    if (report.items.length) await recordExperimentMilestones().catch(() => {})
+    return json(res, 200, { ok: true, saved: report.items.length, check: after.check })
+  },
+  async '/api/experiments/track'(body, res) {
+    const key = typeof body.key === 'string' ? body.key.trim().toUpperCase() : ''
+    const known = (value) => value === undefined || typeof value === 'boolean'
+    if (!isExperimentKey(key) || !known(body.track) || !known(body.hide)) return json(res, 400, { error: 'Give an experiment key such as ABC-123.' })
+    await updateJson(EXP_FILE, {}, (stored) => applyPrefs(stored, { key, track: body.track, hide: body.hide }))
+    return json(res, 200, await experimentsPage())
+  },
+  async '/api/experiments/rescan'(body, res) {
+    return json(res, 200, await experimentsPage({ rescan: true }))
   },
   async '/api/flow/sync'(body, res) {
     await flowSync.refresh()
@@ -1722,6 +1787,9 @@ const getRoutes = {
     const project = (url.searchParams.get('project') ?? '').slice(0, 200)
     const result = searchSessions(await indexedEntries(), q, project)
     return json(res, 200, { ...result, query: q, project, indexed: { done: indexStatus.done, total: indexStatus.total, running: indexStatus.running } })
+  },
+  async '/api/experiments'(url, res) {
+    return json(res, 200, await experimentsPage())
   },
   async '/api/skills'(url, res) {
     const [entries, installed] = await Promise.all([indexedEntries(), installedSkills()])

@@ -22,12 +22,13 @@ import { mainSessions, sideChatGroups, sideChatCount, ownReplies } from './sidec
 import { createTimeline } from './timelineview.js'
 import { coalesce } from './coalesce.js'
 import { createFlowView } from './flowview.js'
+import { createExperimentsView } from './experimentsview.js'
 import { renderWidget, installWidgetHost } from './widgets.js'
 import { freshCommand, sideCommand } from './slash.js'
 import { latestOnly, forcedRerun, polledPane, broadcastState, defaultTicked, differs, navigationMode, BROADCAST_LIMIT } from './guards.js'
 
-const ROUTES = { '/': 'all', '/focus': 'focus', '/loops': 'focus', '/background': 'focus', '/mrs': 'mrs', '/flow': 'flow', '/search': 'search', '/usage': 'usage', '/skills': 'skills', '/schedule': 'schedule' }
-const PAGE_TITLES = { all: 'Sessions', focus: 'Focus', mrs: 'Merge requests', flow: 'Lifecycle', search: 'Search', usage: 'Usage', skills: 'Skills', schedule: 'Schedule' }
+const ROUTES = { '/': 'all', '/focus': 'focus', '/loops': 'focus', '/background': 'focus', '/mrs': 'mrs', '/flow': 'flow', '/search': 'search', '/usage': 'usage', '/skills': 'skills', '/schedule': 'schedule', '/experiments': 'experiments' }
+const PAGE_TITLES = { all: 'Sessions', focus: 'Focus', mrs: 'Merge requests', flow: 'Lifecycle', search: 'Search', usage: 'Usage', skills: 'Skills', schedule: 'Schedule', experiments: 'Experiments' }
 const ALERT_ICONS = { finished: 'check-circle', question: 'help-circle', approval: 'pause-circle', blocked: 'octagon-x', failed: 'x-circle', paused: 'pause-circle', resumed: 'check-circle', loopdone: 'repeat', stalled: 'triangle-alert', bgdone: 'check-circle', bgfailed: 'x-circle' }
 const $ = (id) => document.getElementById(id)
 
@@ -80,6 +81,7 @@ const state = {
   panel: { open: false, tab: 'background', scope: 'session', closed: new Set(), opened: new Set(), finishedOpen: false, endedOpen: false },
   mrs: { data: null, filter: 'all', temp: null, at: 0, loading: false, manual: false, picked: [], scrolled: false },
   flow: { at: 0, timer: null },
+  experiments: { at: 0, timer: null },
 }
 
 try {
@@ -129,6 +131,7 @@ const projectColor = (name) => {
 }
 const home = (p) => (p ? p.replace(/^\/Users\/[^/]+/, '~') : '—')
 const timeline = createTimeline($('timeline'), { projectColor, openSession: (id) => openInFocus(id), openSchedule: editSchedule })
+const experimentsView = createExperimentsView($('exp-root'), { openSession: (id) => openInFocus(id), postJson: (path, body) => postJson(path, body), reload: () => loadExperiments() })
 const flowView = createFlowView($('flow-root'), { openSession: (id) => openInFocus(id), postJson: (path, body) => postJson(path, body), reload: () => loadFlow() })
 new ResizeObserver(([entry]) => {
   const height = entry.target.offsetHeight
@@ -5684,6 +5687,16 @@ async function loadFlow() {
   } catch {}
 }
 
+async function loadExperiments() {
+  clearTimeout(state.experiments.timer)
+  try {
+    const data = await getJson('/api/experiments')
+    state.experiments.at = Date.now()
+    experimentsView.update(data)
+    if (data.scan?.running || data.mrsLoading) state.experiments.timer = setTimeout(() => { if (state.tab === 'experiments') loadExperiments() }, 4000)
+  } catch {}
+}
+
 async function loadSkills() {
   try {
     state.skills.data = await getJson('/api/skills')
@@ -5951,6 +5964,7 @@ function applyRoute() {
   }
   if (tab === 'usage') loadUsage()
   if (tab === 'skills') loadSkills()
+  if (tab === 'experiments') loadExperiments()
   if (tab === 'flow') loadFlow()
   else flowView.leave()
   if (tab === 'schedule') loadSchedule()
@@ -6018,6 +6032,7 @@ async function refreshBoard() {
     pollSideChats()
     if (state.tab === 'usage' && Date.now() - state.usage.at > 30_000) loadUsage()
     if (state.tab === 'flow' && Date.now() - state.flow.at > 60_000 && !flowView.busy()) loadFlow()
+    if (state.tab === 'experiments' && Date.now() - state.experiments.at > 15_000 && !experimentsView.busy()) loadExperiments()
     if (state.tab === 'skills' && !state.skills.open.size && Date.now() - state.skills.at > 30_000) loadSkills()
     if (state.tab === 'schedule' && Date.now() - state.schedule.at > 5_000) loadSchedule()
     if (Date.now() - state.watches.at > 15_000) loadWatches()
@@ -6114,6 +6129,7 @@ $('tab-focus').onclick = (event) => { event.preventDefault(); navigate('/focus')
 $('tab-search').onclick = (event) => { event.preventDefault(); navigate('/search') }
 $('tab-usage').onclick = (event) => { event.preventDefault(); navigate('/usage') }
 $('tab-skills').onclick = (event) => { event.preventDefault(); navigate('/skills') }
+$('tab-experiments').onclick = (event) => { event.preventDefault(); navigate('/experiments') }
 $('tab-schedule').onclick = (event) => { event.preventDefault(); navigate('/schedule') }
 $('tab-mrs').onclick = (event) => { event.preventDefault(); navigate('/mrs') }
 $('tab-flow').onclick = (event) => { event.preventDefault(); navigate('/flow') }

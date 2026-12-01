@@ -175,6 +175,8 @@ test('the next step says what the user has to do', () => {
   assert.equal(step('removed', 'stopped'), null)
   assert.deepEqual(step('live', 'missing'), { tone: 'dim', text: 'Not found on the platform' })
   assert.deepEqual(step('merged', 'unchecked'), { tone: 'wait', text: 'Merged: check the status' })
+  assert.deepEqual(step('live', 'unchecked'), { tone: 'wait', text: 'Deployed: check the status' })
+  assert.deepEqual(step('none', 'unchecked'), { tone: 'wait', text: 'Status not checked yet' })
 })
 
 test('the page list joins scans, MRs, deploys and reported status', () => {
