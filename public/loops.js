@@ -47,6 +47,7 @@ export const END_DETAILS = {
   finished: 'The last run did not schedule another one, so the loop wound down.',
   removed: 'The session\'s own job list no longer includes it, so it stopped running without being cancelled. This happens when the app restarts or the job never registered.',
   expired: 'Cron jobs are cancelled automatically after 7 days.',
+  lapsed: 'The check-in was missed by too long and nothing was left running to fire it, so the board gave up on it.',
 }
 
 export function loopTip(loop, nowMs = Date.now()) {
@@ -58,7 +59,7 @@ export function loopTip(loop, nowMs = Date.now()) {
     text = END_DETAILS[loop.endReason] ?? 'This loop is no longer scheduled.'
   } else if ((loop.status ?? loop.state) === 'stalled') {
     heading = 'Loop stalled'
-    text = 'The next check-in is overdue. The session may be asleep or closed, or the job may never have started.'
+    text = loop.driven ? 'The next check-in is overdue. The board fires it as soon as the session is free.' : 'The next check-in is overdue. The session may be asleep or closed, or the job may never have started.'
   } else {
     heading = 'Loop running'
     text = loop.nextAt ? 'On schedule. Waiting for the next run.' : 'A check is running right now.'
@@ -72,6 +73,7 @@ export function loopTip(loop, nowMs = Date.now()) {
   if (loop.createdAt) rows.push(['Started', ago(loop.createdAt, nowMs)])
   if (loop.fireCount !== undefined) rows.push(['Runs', String(loop.fireCount)])
   rows.push(['Last run', loop.lastFiredAt ? ago(loop.lastFiredAt, nowMs) : 'never'])
+  if (state !== 'ended' && loop.driven) rows.push(['Fired by', 'The board resumes this session at each check-in'])
   if (state !== 'ended' && loop.nextAt) rows.push([state === 'stalled' ? 'Was due' : 'Next run', ahead(loop.nextAt, nowMs)])
   if (loop.endedAt) rows.push(['Ended', ago(loop.endedAt, nowMs)])
   return { heading, text, rows }

@@ -52,6 +52,7 @@ import { readJsonBody, readBytes, BodyTooLargeError, BadBodyError } from './lib/
 import { setBounded } from './lib/cache.js'
 import { settleForce } from './lib/queue.js'
 import { pruneOldFiles } from './lib/prune.js'
+import { drivesLoops, dueTicks, pendingTicks } from './lib/loopdriver.js'
 import { createRunManager, SESSION_ID, BLOCKED_MESSAGE, NO_TRANSCRIPT_MESSAGE, validPrompt, isBlocked } from './lib/runs.js'
 import { sideChatParent, isSideChat, ownsLoops, isSpawnedTask, spawnedParent, ownChat, forkedAt, firstQuestion, parseClosedFile, setClosed, countOpenSideChats, sideChatRow } from './lib/sidechats.js'
 import { jiraConfig, cleanBaseUrl, reusableToken, createJiraClient, mrUrlOf } from './lib/jira.js'
@@ -313,7 +314,7 @@ async function buildCard(raw) {
     babysit: babysitBySession.get(raw.sessionId) ?? null,
     mrUrls: scanned ? sessionMrUrls(scanned.state) : [],
     live,
-    loop: scanned && ownsLoops(raw) ? loopOf(scanned.state.loops, { nowMs: Date.now(), working: active || running, idleMs: Date.now() - scanned.info.mtimeMs }) : null,
+    loop: scanned && ownsLoops(raw) ? loopOf(scanned.state.loops, { nowMs: Date.now(), working: active || running, idleMs: Date.now() - scanned.info.mtimeMs, driven: drivesLoops(raw) }) : null,
   }
 }
 
@@ -344,7 +345,7 @@ function loopFor(raw) {
   if (!ownsLoops(raw)) return null
   const mtimeMs = raw.lastActivityAt ?? 0
   const working = Date.now() - mtimeMs < ACTIVE_WINDOW_MS
-  return loopOf(state.loops, { nowMs: Date.now(), working, idleMs: Date.now() - mtimeMs })
+  return loopOf(state.loops, { nowMs: Date.now(), working, idleMs: Date.now() - mtimeMs, driven: drivesLoops(raw) })
 }
 
 const readJson = (file, fallback) =>
@@ -500,6 +501,34 @@ async function fireDueSchedules() {
   schedules = advanceFired(schedules, fired, now)
   await persistSchedules()
   pump()
+}
+
+const loopTicksFired = new Map()
+let drivingLoops = false
+
+async function driveLoops() {
+  if (drivingLoops) return
+  drivingLoops = true
+  try {
+    const nowMs = Date.now()
+    let queued = false
+    for (const raw of (await readRawSessions()).filter((raw) => drivesLoops(raw) && nowMs - (raw.lastActivityAt ?? 0) < LOOP_LOOKBACK_MS)) {
+      if (manager.runFor(raw.sessionId)?.state === 'running') continue
+      const scanned = await scanSession(raw).catch(() => null)
+      if (!scanned) continue
+      const queuedPrompts = (queues.get(raw.sessionId)?.items ?? []).map((item) => item.prompt)
+      for (const tick of pendingTicks(dueTicks(scanned.state.loops, { nowMs }), { fired: loopTicksFired, queuedPrompts })) {
+        if (!(await enqueue(raw.sessionId, tick.prompt))) continue
+        loopTicksFired.set(tick.key, nowMs)
+        queued = true
+        break
+      }
+    }
+    for (const [key, at] of loopTicksFired) if (nowMs - at > LOOP_LOOKBACK_MS) loopTicksFired.delete(key)
+    if (queued) pump()
+  } finally {
+    drivingLoops = false
+  }
 }
 
 const babysitKicked = new Map()
@@ -835,7 +864,7 @@ async function loopHistory() {
     const idleMs = Date.now() - (raw.lastActivityAt ?? 0)
     const summary = toSummary(raw)
     const session = { sessionId: raw.sessionId, title: summary.title, project: summary.project, cwd: summary.cwd, archived: summary.archived }
-    for (const record of loopRecords(state.loops, { nowMs: Date.now(), working: idleMs < ACTIVE_WINDOW_MS, idleMs })) loops.push({ ...session, ...record })
+    for (const record of loopRecords(state.loops, { nowMs: Date.now(), working: idleMs < ACTIVE_WINDOW_MS, idleMs, driven: drivesLoops(raw) })) loops.push({ ...session, ...record })
   }
   loops.sort((a, b) => b.createdAt - a.createdAt)
   return { loops, indexed: { done: indexStatus.done, total: indexStatus.total, running: indexStatus.running } }
@@ -1734,6 +1763,7 @@ setInterval(tick, 2000)
 warmIndex()
 setInterval(warmIndex, 60_000)
 setInterval(() => runGuards().catch((error) => console.error(`limit guard: ${describeError(error)}`)), 30_000)
+setInterval(() => driveLoops().catch((error) => console.error(`loop driver: ${describeError(error)}`)), 15_000)
 setInterval(() => kickIdleBabysits().catch((error) => console.error(`babysit watchdog: ${describeError(error)}`)), 60_000)
 
 async function login(req, res) {

@@ -182,7 +182,7 @@ const loopBadge = (loop) => {
   if (!loop) return null
   const span = el('span', `loop-badge ${loop.state}`)
   span.append(icon('repeat', { size: 13 }))
-  if (loop.state === 'looping') span.append(text(loop.nextAt ? `Looping · next ${untilLabel(loop.nextAt)}` : `Looping · ${loop.every ? `every ${loop.every}m` : 'waiting'}`))
+  if (loop.state === 'looping') span.append(text(`${loop.nextAt ? `Looping · next ${untilLabel(loop.nextAt)}` : `Looping · ${loop.every ? `every ${loop.every}m` : 'waiting'}`}${loop.driven ? ' · board' : ''}`))
   else if (loop.state === 'stalled') span.append(text('Loop stalled'))
   else span.append(text(`Loop finished · ${relative(loop.endedAt)}`))
   return attachTip(span, () => loopTip(loop))
@@ -3641,8 +3641,8 @@ function renderUsagePage() {
   document.querySelectorAll('#usage-days button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.days) === state.usage.days)))
 }
 
-const END_SHORT = { deleted: 'Deleted', fired: 'Ran once', stopped: 'Stopped', finished: 'Finished', expired: 'Expired', removed: 'Removed' }
-const END_REASONS = { deleted: 'Deleted by Claude', fired: 'Ran once', stopped: 'Stopped', finished: 'Finished', expired: 'Expired after 7 days', removed: 'Dropped by the session' }
+const END_SHORT = { deleted: 'Deleted', fired: 'Ran once', stopped: 'Stopped', finished: 'Finished', expired: 'Expired', removed: 'Removed', lapsed: 'Missed' }
+const END_REASONS = { deleted: 'Deleted by Claude', fired: 'Ran once', stopped: 'Stopped', finished: 'Finished', expired: 'Expired after 7 days', removed: 'Dropped by the session', lapsed: 'Missed, nothing could fire it' }
 
 function scheduleLabel(r) {
   if (r.kind === 'wakeup') return 'Self-paced'
@@ -3653,7 +3653,7 @@ function scheduleLabel(r) {
 function loopStatus(r) {
   const span = el('span', `loop-badge ${r.status}`)
   span.append(icon('repeat', { size: 13 }))
-  if (r.status === 'looping') span.append(text(r.nextAt ? `Looping · next ${untilLabel(r.nextAt)}` : 'Looping'))
+  if (r.status === 'looping') span.append(text(`${r.nextAt ? `Looping · next ${untilLabel(r.nextAt)}` : 'Looping'}${r.driven ? ' · board' : ''}`))
   else if (r.status === 'stalled') span.append(text('Stalled'))
   else span.append(text(END_SHORT[r.endReason] ?? 'Ended'))
   return attachTip(span, () => loopTip(r))
