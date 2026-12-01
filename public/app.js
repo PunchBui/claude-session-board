@@ -1204,13 +1204,19 @@ function codeBlock(part) {
   return wrap
 }
 
-function mdList(nodes, ordered) {
+function mdList(nodes, ordered, start = null) {
   const list = document.createElement(ordered ? 'ol' : 'ul')
   list.className = 'md-list'
+  if (ordered && Number.isInteger(start) && start !== 1) list.start = start
   for (const node of nodes) {
     const li = document.createElement('li')
     inline(li, node.text)
-    if (node.children.length) li.append(mdList(node.children, node.children[0].ordered))
+    for (const para of node.paras) {
+      const p = el('div', 'md-li-para')
+      inline(p, para)
+      li.append(p)
+    }
+    if (node.children.length) li.append(mdList(node.children, node.children[0].ordered, node.children[0].number))
     list.append(li)
   }
   return list
@@ -1228,7 +1234,7 @@ function renderBlock(block) {
     inline(q, block.text)
     return q
   }
-  if (block.type === 'list') return mdList(nestItems(block.items), block.ordered)
+  if (block.type === 'list') return mdList(nestItems(block.items), block.ordered, block.start)
   if (block.type === 'table') {
     const scroll = el('div', 'md-table-wrap')
     const table = el('table', 'md-table')

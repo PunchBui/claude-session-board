@@ -743,6 +743,7 @@
   .body .md-list { margin: 6px 0; padding-left: 22px; white-space: normal; }
   .body .md-list li { margin: 2px 0; padding-left: 2px; }
   .body .md-list .md-list { margin: 2px 0; }
+  .body .md-li-para { margin: 4px 0; }
   .body .md-table-wrap { overflow-x: auto; margin: 10px 0; border: 1px solid var(--line); border-radius: 12px; white-space: normal; }
   .body .md-table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 1.5; }
   .body .md-table th, .body .md-table td { padding: 8px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }

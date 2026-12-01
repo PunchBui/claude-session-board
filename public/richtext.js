@@ -39,6 +39,9 @@ const isDivider = (line) => /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.
 
 const alignOf = (cell) => (cell.startsWith(':') && cell.endsWith(':') ? 'center' : cell.endsWith(':') ? 'right' : cell.startsWith(':') ? 'left' : null)
 
+const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/
+const INDENTED = /^\s{2,}\S/
+
 // Turns a text part into blocks: paragraph, heading, table, list, quote, rule.
 export function parseBlocks(value) {
   const lines = String(value).split('\n')
@@ -82,12 +85,38 @@ export function parseBlocks(value) {
       flush()
       const ordered = /^\s*\d/.test(line)
       const items = []
-      while (i < lines.length && (m = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(lines[i])) && (m[1].length > 1 || /\d/.test(m[2][0]) === ordered)) {
-        items.push({ depth: Math.min(Math.floor(m[1].length / 2), 3), ordered: /\d/.test(m[2][0]), text: m[3] })
-        i++
+      const itemAt = (text) => {
+        const found = LIST_ITEM.exec(text ?? '')
+        return found && (found[1].length > 1 || /\d/.test(found[2][0]) === ordered) ? found : null
+      }
+      let afterBlank = false
+      while (i < lines.length) {
+        const current = lines[i]
+        const item = itemAt(current)
+        if (item) {
+          const isNumber = /\d/.test(item[2][0])
+          items.push({ depth: Math.min(Math.floor(item[1].length / 2), 3), ordered: isNumber, number: isNumber ? parseInt(item[2], 10) : null, text: item[3], paras: [] })
+          afterBlank = false
+          i++
+        } else if (!current.trim()) {
+          let next = i
+          while (next < lines.length && !lines[next].trim()) next++
+          if (!itemAt(lines[next]) && !INDENTED.test(lines[next] ?? '')) break
+          afterBlank = true
+          i = next
+        } else if (INDENTED.test(current)) {
+          const last = items.at(-1)
+          const text = current.trim()
+          if (afterBlank) last.paras.push(text)
+          else if (last.paras.length) last.paras[last.paras.length - 1] += `\n${text}`
+          else last.text += `\n${text}`
+          afterBlank = false
+          i++
+        } else break
       }
       i--
-      blocks.push({ type: 'list', ordered, items })
+      const start = ordered ? items[0].number : null
+      blocks.push({ type: 'list', ordered, start, items })
     } else {
       para.push(line)
     }
@@ -100,7 +129,7 @@ export function nestItems(items) {
   const roots = []
   const stack = []
   for (const item of items) {
-    const node = { text: item.text, ordered: item.ordered ?? false, children: [] }
+    const node = { text: item.text, ordered: item.ordered ?? false, number: item.number ?? null, paras: item.paras ?? [], children: [] }
     while (stack.length && stack.at(-1).depth >= item.depth) stack.pop()
     ;(stack.length ? stack.at(-1).node.children : roots).push(node)
     stack.push({ depth: item.depth, node })

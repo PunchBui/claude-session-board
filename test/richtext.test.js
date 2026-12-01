@@ -82,3 +82,34 @@ test('a jump of two levels still nests under the nearest shallower item', () => 
   assert.equal(tree.length, 1)
   assert.deepEqual(tree[0].children.map((n) => n.text), ['deep', 'mid'])
 })
+
+test('an indented paragraph after a blank line stays inside its item and the list keeps going', () => {
+  const blocks = parseBlocks('1. Pick one. It needs:\n  - Japan\n\n   My earlier test hit a wall.\n\n2. Add logging\n3. Ask the owners')
+  assert.deepEqual(blocks.map((b) => b.type), ['list'])
+  const tree = nestItems(blocks[0].items)
+  assert.deepEqual(tree.map((n) => n.text), ['Pick one. It needs:', 'Add logging', 'Ask the owners'])
+  assert.deepEqual(tree[0].children[0].paras, ['My earlier test hit a wall.'])
+  assert.deepEqual(blocks[0].items.map((i) => i.number), [1, null, 2, 3])
+})
+
+test('a list starting at 2 keeps its first number', () => {
+  const [block] = parseBlocks('2. Add logging\n3. Ask the owners')
+  assert.equal(block.start, 2)
+})
+
+test('blank lines between numbered items keep one list', () => {
+  const blocks = parseBlocks('1. one\n\n2. two\n\n3. three')
+  assert.equal(blocks.length, 1)
+  assert.equal(blocks[0].items.length, 3)
+})
+
+test('an unindented paragraph after a list still ends it', () => {
+  const blocks = parseBlocks('1. one\n2. two\n\nDone.')
+  assert.deepEqual(blocks.map((b) => b.type), ['list', 'para'])
+})
+
+test('a directly following indented line continues the item text', () => {
+  const [block] = parseBlocks('1. one\n   more of one\n2. two')
+  assert.equal(block.items[0].text, 'one\nmore of one')
+  assert.equal(block.items.length, 2)
+})
