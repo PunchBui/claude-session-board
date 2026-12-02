@@ -64,6 +64,19 @@ test('ready verdict takes its wording from the repo ready label', () => {
   assert.equal(label({ labels: { nodes: [{ title: 'ready to merge' }] } }), 'ready to merge')
 })
 
+test('a merge request is approved only once every required approval is in', () => {
+  const mr = (over) => normalizeMr(node({ approvalsRequired: 2, ...over }), 'dkunweeroj')
+  const partial = mr({ approved: true, approvalsLeft: 1 })
+  assert.equal(partial.approved, false)
+  assert.equal(partial.approvalsGiven, 1)
+  assert.equal(partial.approvalsRequired, 2)
+  assert.equal(verdictOf(partial, 'authored', NOW).code, 'waiting')
+  const full = mr({ approved: true, approvalsLeft: 0 })
+  assert.equal(full.approved, true)
+  assert.equal(full.approvalsGiven, 2)
+  assert.equal(verdictOf(full, 'authored', NOW).code, 'approved')
+})
+
 test('ready and review labels match whatever spacing or wording the repo uses', () => {
   const ready = (title) => normalizeMr(node({ labels: { nodes: [{ title }] } }), 'x').readyLabel
   const review = (title) => normalizeMr(node({ labels: { nodes: [{ title }] } }), 'x').reviewLabel

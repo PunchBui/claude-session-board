@@ -4034,6 +4034,9 @@ function mrDeploy(mr) {
 function mrVerdict(mr) {
   const box = el('span', 'mr-verdict')
   box.append(el('span', `mr-badge ${mr.verdict.tone}`, mr.verdict.code === 'waiting' ? `${mr.verdict.label} (${shortSpan(Date.now() - mr.updatedAt)} ago)` : mr.verdict.label))
+  if (mr.role === 'authored' && !mr.mergedAt && !mr.approved && mr.approvalsGiven > 0 && mr.approvalsGiven < mr.approvalsRequired) {
+    box.append(el('span', 'mr-badge info', `${mr.approvalsGiven}/${mr.approvalsRequired} approved`))
+  }
   const action = mr.role === 'authored' ? MR_LABEL_ACTIONS[mr.verdict.code] : null
   if (action && !mr.labels?.some((label) => MR_LABEL_PRESENT[action].test(label))) {
     const button = el('button', 'btn mr-add-ready', `Add ${action}`)
