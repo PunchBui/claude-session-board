@@ -65,6 +65,8 @@ glab ci status --branch <source branch> --repo <project>
 
 Read `state`, `draft`, `has_conflicts`, `detailed_merge_status`, the head pipeline `status`, `labels`, and whether it is approved (`glab mr approvers <iid>` or the `approved` flag).
 
+**Approved means every required approval is in.** The `approved` flag is not enough: GitLab counts any approver, including a service account, and an external status check can still be asking for a human with authority. When `approved` is true and `detailed_merge_status` is not `mergeable`, read `glab api projects/<encoded project>/merge_requests/<iid>/status_checks`. A check whose name mentions approval (`Authorized Approval Required`) that is not `passed` means one more approval is needed, so treat the MR as **not approved**: the board shows it as `1/2 approved` for the same reason. It then follows the `MR not approved` rows below (review label, `in-review`, note `Waiting for authorized approval`, **5. Wait**), never `ready-to-merge`.
+
 Read the repository's own label names before you judge any label. Repositories spell them differently (`Ready to merge`, `ready for merge`, `ready-to-deploy`, `Ready for review`, ...), and a label name that is not in the repository's list is not one it acts on. Include the group labels the project inherits:
 
 ```bash
