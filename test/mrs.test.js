@@ -36,7 +36,7 @@ const verdict = (over, role = 'authored') => verdictOf(normalizeMr(node(over), '
 
 test('queries only the configured GitLab host', async () => {
   let args
-  await loadMergeRequests({ run: async (a) => { args = a; return payload() }, now: NOW })
+  await loadMergeRequests({ run: async (a) => { args ??= a; return payload() }, now: NOW })
   assert.deepEqual(args.slice(0, 4), ['api', '--hostname', 'gitlab.example.com', 'graphql'])
   assert.ok(!args.join(' ').includes('gitlab.com'))
 })
@@ -62,6 +62,31 @@ test('ready verdict takes its wording from the repo ready label', () => {
   assert.equal(label({}), 'Approved')
   assert.equal(label({ labels: { nodes: [{ title: 'bug' }, { title: 'Ready to deploy' }] } }), 'Ready to deploy')
   assert.equal(label({ labels: { nodes: [{ title: 'ready to merge' }] } }), 'ready to merge')
+})
+
+test('approval counts come from a second query so the main one stays under the complexity limit', async () => {
+  const queries = []
+  const run = async (a) => {
+    queries.push(a.join(' '))
+    if (queries.length === 1) return payload({ authored: [node({ webUrl: 'https://gitlab.example.com/team/repo/-/merge_requests/1', approved: true })] })
+    return JSON.stringify({ data: { currentUser: { authoredMergeRequests: { nodes: [{ webUrl: 'https://gitlab.example.com/team/repo/-/merge_requests/1', approvalsRequired: 2, approvalsLeft: 1 }] } } } })
+  }
+  const data = await loadMergeRequests({ run, now: NOW })
+  assert.ok(!queries[0].includes('approvalsRequired'))
+  assert.ok(queries[1].includes('approvalsRequired approvalsLeft'))
+  assert.equal(data.authored[0].approved, false)
+  assert.equal(data.authored[0].approvalsGiven, 1)
+})
+
+test('a failing approval query leaves the list loading with GitLab\'s own approved flag', async () => {
+  let calls = 0
+  const run = async () => {
+    calls += 1
+    if (calls === 2) throw new Error('complexity')
+    return payload({ authored: [node({ approved: true })] })
+  }
+  const data = await loadMergeRequests({ run, now: NOW })
+  assert.equal(data.authored[0].approved, true)
 })
 
 test('a merge request is approved only once every required approval is in', () => {
@@ -438,7 +463,7 @@ test('cache removeAuthored drops one MR and recounts the actionable ones', async
 
 test('requests recently merged merge requests within the last week', async () => {
   let query
-  await loadMergeRequests({ run: async (a) => { query = a.join(' '); return payload() }, now: NOW })
+  await loadMergeRequests({ run: async (a) => { query ??= a.join(' '); return payload() }, now: NOW })
   assert.match(query, /state: merged/)
   assert.match(query, /sort: MERGED_AT_DESC/)
   assert.ok(query.includes(`mergedAfter: "${new Date(NOW - 7 * 24 * 3_600_000).toISOString()}"`))
@@ -533,7 +558,7 @@ test('counts unresolved threads as resolvable minus resolved and never goes nega
 
 test('asks GitLab for the discussion counts', async () => {
   let args
-  await loadMergeRequests({ run: async (a) => { args = a; return payload() }, now: NOW })
+  await loadMergeRequests({ run: async (a) => { args ??= a; return payload() }, now: NOW })
   assert.ok(args.join(' ').includes('resolvableDiscussionsCount resolvedDiscussionsCount'))
 })
 
