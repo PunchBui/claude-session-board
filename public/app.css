@@ -85,7 +85,6 @@
   .side-chip { display: inline-flex; align-items: center; gap: 2px; margin-left: 8px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--info); background: color-mix(in srgb, var(--info) 14%, transparent); vertical-align: 1px; }
   .draft-chip { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--caution); background: color-mix(in srgb, var(--caution) 16%, transparent); vertical-align: 1px; }
   .badge { background: var(--accent); color: var(--accent-ink); border-radius: 999px; font-size: 11px; font-weight: 600; padding: 0 6px; margin-left: 6px; }
-  .spacer { flex: 1; min-width: 0; }
   .field { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; outline: none; }
   .field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
   select.field { -webkit-appearance: none; appearance: none; cursor: pointer; padding-right: 34px; text-overflow: ellipsis; white-space: nowrap; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2352514e' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; background-size: 16px; }
@@ -1023,7 +1022,6 @@
     .tabs { order: 3; flex: 0 0 100%; max-width: 100%; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
     .tabs::-webkit-scrollbar { display: none; }
     .tabs a { padding: 7px 14px; flex: none; }
-    .topbar .spacer { display: none; }
     .topbar > .limits { order: 4; flex: 1 1 auto; min-width: 0; }
     .topbar #q { order: 5; flex: 1 1 100%; width: 100%; }
     .topbar #archived, .topbar .toggle:has(#archived) { order: 6; }
@@ -1257,7 +1255,6 @@
     .topbar .brand .mark { display: none; }
     .topbar .brand .live { font-size: 12px; }
     .topbar #history { order: 0; margin-left: 0; flex: none; }
-    .topbar .spacer { display: none; }
 
     /* Chat is the page */
     main { padding: 0; }
@@ -1633,7 +1630,6 @@
     .fl-tk-row { grid-template-columns: minmax(0, 1fr) auto; }
     .fl-tk-row > :nth-child(3) { grid-column: 1 / -1; order: 3; overflow: hidden; }
     .fl-tk-row > :nth-child(4), .fl-tk-row > :nth-child(5) { display: none; }
-    .fl-map-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .fl-how { grid-template-columns: 1fr; }
   }
   .exp-page { min-width: 0; }

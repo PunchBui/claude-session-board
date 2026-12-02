@@ -1,6 +1,6 @@
-export const WIDGET_HOST = '/visualize/widget.html'
-export const PROTOCOL_VERSION = '2025-11-21'
-export const START_HEIGHT = 160
+const WIDGET_HOST = '/visualize/widget.html'
+const PROTOCOL_VERSION = '2025-11-21'
+const START_HEIGHT = 160
 export const MAX_HEIGHT = 6000
 const LINK = /^(https?|mailto):/i
 

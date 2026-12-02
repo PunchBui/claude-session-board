@@ -26,16 +26,6 @@ export const KINDS = [['all', 'All'], ['experiment', 'Experiments'], ['killswitc
 
 export const KIND_LABEL = { experiment: 'Experiment', killswitch: 'Kill switch' }
 
-export const PHASE_LABEL = {
-  unchecked: 'Not checked',
-  missing: 'Not found',
-  notStarted: 'Not started',
-  running: 'Running',
-  shipped: 'B at 100%',
-  stopped: 'Stopped',
-  unknown: 'Unknown',
-}
-
 export const CHECK_STALL_MS = 20 * 60_000
 
 export const shortRef = (ref) => String(ref ?? '').split('/').pop()
@@ -128,7 +118,7 @@ export function servingBadge(item) {
 
 export const ENVS = [['all', 'All'], ['prod', 'Prod'], ['qa', 'QA']]
 
-export const isRemoved = (item) => Boolean(item.current && !item.current.exists)
+const isRemoved = (item) => Boolean(item.current && !item.current.exists)
 
 export function visibleSwitches(switches = [], { env = 'all', query = '', removed = false } = {}) {
   const needle = query.trim().toLowerCase()

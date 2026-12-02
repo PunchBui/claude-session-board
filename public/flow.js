@@ -1,5 +1,5 @@
 export const DAY_MS = 86_400_000
-export const SLOW_WAIT_MS = 5 * DAY_MS
+const SLOW_WAIT_MS = 5 * DAY_MS
 
 export const STEPS = [
   { id: 'created', label: 'Created' },
@@ -52,7 +52,7 @@ export function workingMs(a, b) {
   return ms
 }
 
-export const spanMs = (a, b, work = false) => (b <= a ? 0 : work ? workingMs(a, b) : b - a)
+const spanMs = (a, b, work = false) => (b <= a ? 0 : work ? workingMs(a, b) : b - a)
 
 export function fmtSpan(ms) {
   if (ms == null || !Number.isFinite(ms)) return '—'
@@ -159,7 +159,7 @@ export function gapRows(derived) {
   })
 }
 
-export const KPIS = [
+const KPIS = [
   { id: 'lead', label: 'Lead time', hint: 'Created → Done', from: 'created', to: 'done' },
   { id: 'cycle', label: 'Cycle time', hint: 'In progress → Done', from: 'progress', to: 'done' },
   { id: 'review', label: 'Review wait', hint: 'MR created → approved', from: 'mr', to: 'approved' },
@@ -183,7 +183,7 @@ export function kpiValues(derived, work = false) {
 
 export const isMyWorkingTicket = (derived) => Boolean(derived.mine) && !derived.done && derived.reached.some((step) => step.id !== 'created' && step.id !== 'sprint')
 
-export const lastTouched = (derived) => Math.max(derived.updatedAt ?? 0, ...derived.reached.map((step) => derived.steps[step.id]?.at ?? 0))
+const lastTouched = (derived) => Math.max(derived.updatedAt ?? 0, ...derived.reached.map((step) => derived.steps[step.id]?.at ?? 0))
 
 export function matchesFilter(derived, { epic = 'all', status = 'all', query = '', since = 0 } = {}) {
   if (epic !== 'all' && String(derived.epic) !== epic) return false

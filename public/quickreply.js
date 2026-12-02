@@ -3,8 +3,8 @@ const CI_WORDS = /\b(pipeline|ci\b|coverage|build failed|job failed|checks? (are
 const SHIPPED = /\b(pushed|committed|pushed to|created (the |an? )?(mr|merge request)|opened (the |an? )?(mr|merge request))\b/i
 const PUSH_WORDS = /\b(push|commit|merge request|\bMR\b)/i
 const OFFER = /\b(say if you want|let me know if you want|tell me if you want|say the word|if you want,? i can|i can (also )?(write|add|fix|do|make|run|split|draft|push|update|post|open|create|check)\b|want me to|should i\b|shall i\b)/i
-export const STUCK_AFTER_MS = 10 * 60_000
-export const STUCK_PROMPT = 'Are you stuck? Say in one line what you are waiting on, then carry on or tell me what you need.'
+const STUCK_AFTER_MS = 10 * 60_000
+const STUCK_PROMPT = 'Are you stuck? Say in one line what you are waiting on, then carry on or tell me what you need.'
 
 export function lastAssistantText(chat) {
   const items = Array.isArray(chat) ? chat : []

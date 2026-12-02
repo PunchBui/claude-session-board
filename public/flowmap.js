@@ -1,6 +1,6 @@
 import { mapActivity } from './flow.js'
 
-export const KIND_NAMES = {
+const KIND_NAMES = {
   epic: ['epic', 'epics'],
   channel: ['Slack channel', 'Slack channels'],
   ticket: ['ticket', 'tickets'],
@@ -208,7 +208,7 @@ export function shape(graph, ids) {
   })
 }
 
-export const FOLD_OVER = 5
+const FOLD_OVER = 5
 
 export function foldLeaves(sub, cols, { keep = new Set(), open = new Set(), over = FOLD_OVER } = {}) {
   const stacks = new Map()

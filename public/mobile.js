@@ -2,7 +2,7 @@
 // Phone (<= 720px): it is a slide-in drawer behind the header's menu button, sessions first.
 // Desktop: it is always open on the left, page menu first, and can shrink to an icon rail.
 // Nodes that sit in different places per layout are moved (not cloned), so every handler and id keeps working.
-export const mq = window.matchMedia('(max-width: 720px)')
+const mq = window.matchMedia('(max-width: 720px)')
 export const isMobile = () => mq.matches
 
 const $ = (id) => document.getElementById(id)
@@ -22,7 +22,7 @@ function restore() {
   }
 }
 
-export function openDrawer() {
+function openDrawer() {
   if (!isMobile() || $('drawer').classList.contains('open')) return
   $('drawer').classList.add('open')
   $('drawer').setAttribute('aria-hidden', 'false')
@@ -34,7 +34,7 @@ export function openDrawer() {
 
 // `viaHistory`: closed by the scrim or X, so pop the entry openDrawer pushed.
 // A tap on a destination closes without touching history; the destination's own navigation replaces it.
-export function closeDrawer(viaHistory = false) {
+function closeDrawer(viaHistory = false) {
   if (!$('drawer').classList.contains('open')) return
   $('drawer').classList.remove('open')
   $('drawer').setAttribute('aria-hidden', 'true')

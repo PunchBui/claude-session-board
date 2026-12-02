@@ -7,8 +7,6 @@ export const SCOPE_FILTERS = {
   project: (skill) => skill.scope === 'project',
 }
 
-export const RANGES = [7, 30, 90]
-
 const UNUSED = { tier: 'unused', label: 'Unused', group: 'unused', bars: 0, at: 0 }
 
 const MEANING = {
@@ -44,7 +42,7 @@ const matches = (skill, query) => {
 
 export const SKILL_SORTS = ['uses', 'recent']
 
-export function orderSkills(list, count, now = Date.now(), sort = 'uses') {
+function orderSkills(list, count, now = Date.now(), sort = 'uses') {
   const byRecent = (a, b) => (b.skill.lastUsedAt ?? 0) - (a.skill.lastUsedAt ?? 0)
   const byName = (a, b) => a.skill.name.localeCompare(b.skill.name)
   return list
@@ -89,7 +87,7 @@ export function skillTip(skill, warmth, now = Date.now()) {
   return { heading: warmth.label, text: MEANING[warmth.tier], rows }
 }
 
-export const SCOPE_LABELS = { global: 'Global', project: 'Project', missing: 'Not on disk' }
+const SCOPE_LABELS = { global: 'Global', project: 'Project', missing: 'Not on disk' }
 
 export function scopeLabel(skill) {
   if (skill.scope === 'project') return skill.project ?? 'Project'

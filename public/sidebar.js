@@ -1,4 +1,4 @@
-export const GROUPS = [
+const GROUPS = [
   { key: 'need', label: 'Needs you' },
   { key: 'babysit', label: 'Babysit' },
   { key: 'working', label: 'Working' },

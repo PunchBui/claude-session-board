@@ -54,6 +54,6 @@ export function eventsByDay(routines, grid) {
 }
 
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1)
-export const EFFORT_NAMES = { xhigh: 'Extra high' }
+const EFFORT_NAMES = { xhigh: 'Extra high' }
 export const modelLabel = (m) => (m ? cap(m) : 'Default')
 export const effortLabel = (e) => (e ? EFFORT_NAMES[e] ?? cap(e) : 'Default')
