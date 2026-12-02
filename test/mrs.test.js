@@ -78,6 +78,58 @@ test('approval counts come from a second query so the main one stays under the c
   assert.equal(data.authored[0].approvalsGiven, 1)
 })
 
+const approvalRun = ({ nodes, checks }) => async (a) => {
+  const text = a.join(' ')
+  if (text.includes('status_checks')) {
+    if (checks instanceof Error) throw checks
+    return JSON.stringify(checks)
+  }
+  if (text.includes('approvalsRequired')) return JSON.stringify({ data: { currentUser: { authoredMergeRequests: { nodes } } } })
+  return payload({ authored: [node({ approved: true, detailedMergeStatus: 'EXTERNAL_STATUS_CHECKS' })] })
+}
+
+const counted = (over) => ({
+  webUrl: `https://${GITLAB_HOST}/team/repo/-/merge_requests/1`,
+  iid: '1',
+  project: { fullPath: 'team/repo' },
+  detailedMergeStatus: 'EXTERNAL_STATUS_CHECKS',
+  approvalsRequired: 1,
+  approvalsLeft: 0,
+  ...over,
+})
+
+test('a failed authorized approval check counts as one more required approval', async () => {
+  const checks = [{ name: 'Authorized Approval Required', status: 'failed' }, { name: 'Unit Test Availability', status: 'passed' }]
+  const data = await loadMergeRequests({ run: approvalRun({ nodes: [counted()], checks }), now: NOW })
+  assert.equal(data.authored[0].approved, false)
+  assert.equal(data.authored[0].approvalsGiven, 1)
+  assert.equal(data.authored[0].approvalsRequired, 2)
+  assert.notEqual(data.authored[0].verdict.code, 'approved')
+})
+
+test('a passed authorized approval check leaves the merge request approved', async () => {
+  const checks = [{ name: 'Authorized Approval Required', status: 'passed' }]
+  const data = await loadMergeRequests({ run: approvalRun({ nodes: [counted()], checks }), now: NOW })
+  assert.equal(data.authored[0].approved, true)
+  assert.equal(data.authored[0].approvalsRequired, 1)
+})
+
+test('status checks are only read for approved merge requests that are not yet mergeable', async () => {
+  const calls = []
+  const run = async (a) => {
+    calls.push(a.join(' '))
+    return approvalRun({ nodes: [counted({ detailedMergeStatus: 'MERGEABLE' }), counted({ iid: '2', webUrl: 'x', approvalsLeft: 1 })], checks: [] })(a)
+  }
+  await loadMergeRequests({ run, now: NOW })
+  assert.equal(calls.filter((call) => call.includes('status_checks')).length, 0)
+})
+
+test('an unreadable status check list keeps the GitLab approval counts', async () => {
+  const data = await loadMergeRequests({ run: approvalRun({ nodes: [counted()], checks: new Error('boom') }), now: NOW })
+  assert.equal(data.authored[0].approved, true)
+  assert.equal(data.authored[0].approvalsRequired, 1)
+})
+
 test('a failing approval query leaves the list loading with GitLab\'s own approved flag', async () => {
   let calls = 0
   const run = async () => {
