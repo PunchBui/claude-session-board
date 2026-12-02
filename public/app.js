@@ -7,7 +7,7 @@ import { warmthOf, warmthTip } from './warmth.js'
 import { quickReplies, stalledFor, lastAssistantText } from './quickreply.js'
 import { overlapFor, commitOnlyPrompt, relativeTo } from './overlapwarn.js'
 import { workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, reviewOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, mrsPollMs, failedCiBabysitTargets, pingDueTargets } from './mrs.js'
-import { diffLoops, withoutTickFinishes, untilLabel, spanLabel as shortSpan, loopTip, statusTip, byLatestEnded, diffBackground, diffDetached } from './loops.js'
+import { diffLoops, withoutTickFinishes, untilLabel, countdownLabel, spanLabel as shortSpan, loopTip, statusTip, byLatestEnded, diffBackground, diffDetached } from './loops.js'
 import { SCOPE_FILTERS, SKILL_SORTS, dailyUses, dayKeys, scopeLabel, skillCounts, skillTemperature, skillTip, summarize, usesInRange, visibleSkills } from './skills.js'
 import { attachTip, hideTip } from './tip.js'
 import { DraftStore } from './drafts.js'
@@ -2605,7 +2605,7 @@ const views = new Map()
 
 function snap(node) {
   const clone = node.cloneNode(true)
-  clone.querySelectorAll('[data-since]').forEach((n) => { n.textContent = '' })
+  clone.querySelectorAll('[data-since], [data-until]').forEach((n) => { n.textContent = '' })
   return clone.outerHTML
 }
 
@@ -2753,6 +2753,19 @@ function babysitNote(entry) {
   return view.note ? `${view.label} · ${view.note}` : view.label
 }
 
+function sideLoopTag(loop) {
+  if (!loop || (loop.state !== 'looping' && loop.state !== 'stalled')) return null
+  const tag = el('span', `tag loop${loop.state === 'stalled' ? ' stalled' : ''}`)
+  tag.append(icon('repeat', { size: 11 }))
+  if (loop.state === 'stalled') tag.append(text(' stalled'))
+  else if (loop.nextAt) {
+    const left = el('span', 'loop-left', countdownLabel(loop.nextAt))
+    left.dataset.until = String(loop.nextAt)
+    tag.append(text(' next '), left)
+  } else tag.append(text(loop.every ? ` every ${loop.every}m` : ' running'))
+  return attachTip(tag, () => loopTip(loop))
+}
+
 function sideItem(c, selected) {
   const item = el('div', `item${selected ? ' sel' : ''}`)
   item.dataset.id = c.id
@@ -2785,6 +2798,8 @@ function sideItem(c, selected) {
     tag.title = `${sides} side ${sides === 1 ? 'chat' : 'chats'}`
     sub.append(tag)
   }
+  const loopTag = sideLoopTag(c.loop)
+  if (loopTag) sub.append(loopTag)
   const sched = c.schedules ?? []
   if (sched.length) {
     const tag = el('span', 'tag sched')
@@ -6324,6 +6339,7 @@ document.addEventListener('visibilitychange', () => {
 })
 setInterval(() => {
   document.querySelectorAll('[data-since]').forEach((node) => { node.textContent = duration(Date.now() - Number(node.dataset.since)) })
+  document.querySelectorAll('[data-until]').forEach((node) => { node.textContent = countdownLabel(Number(node.dataset.until)) })
 }, 1000)
 
 function resetIn(ms) {

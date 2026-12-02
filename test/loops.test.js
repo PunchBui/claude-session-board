@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { newScanState, absorbLine } from '../lib/scan.js'
 import { loopOf, loopRecords } from '../lib/loops.js'
-import { diffLoops, withoutTickFinishes, untilLabel, loopTip, statusTip, byLatestEnded } from '../public/loops.js'
+import { diffLoops, withoutTickFinishes, untilLabel, countdownLabel, loopTip, statusTip, byLatestEnded } from '../public/loops.js'
 import { snapshot } from '../public/alerts.js'
 
 const T0 = Date.parse('2026-10-29T03:00:00.000Z')
@@ -113,6 +113,14 @@ test('a tick finishing is not announced, but the last one is replaced by the loo
   assert.equal(snapshot(card({ loop: { state: 'looping' } })).looping, true)
   const events = [{ id: 's1', kind: 'finished' }, { id: 's2', kind: 'finished' }]
   assert.deepEqual(withoutTickFinishes(events, [{ id: 's1', kind: 'loopdone' }]).map((e) => e.id), ['s2'])
+})
+
+test('countdownLabel counts down in mm:ss and switches to h:mm:ss past an hour', () => {
+  assert.equal(countdownLabel(240_000, 0), '04:00')
+  assert.equal(countdownLabel(239_100, 0), '04:00')
+  assert.equal(countdownLabel(65_000, 0), '01:05')
+  assert.equal(countdownLabel(3_725_000, 0), '1:02:05')
+  assert.equal(countdownLabel(1000, 5000), '00:00')
 })
 
 test('untilLabel', () => {

@@ -975,6 +975,9 @@
   .tag.q { color: var(--muted); background: var(--surface-2); }
   .tag.sched { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); background: var(--surface-2); }
   .tag.sidechat { display: inline-flex; flex: none; white-space: nowrap; align-items: center; gap: 2px; color: var(--info); background: color-mix(in srgb, var(--info) 14%, transparent); }
+  .tag.loop { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; color: var(--info); background: color-mix(in srgb, var(--info) 14%, transparent); }
+  .tag.loop.stalled { color: color-mix(in srgb, var(--caution) 55%, var(--text)); background: color-mix(in srgb, var(--caution) 22%, transparent); }
+  .tag.loop .loop-left { font-variant-numeric: tabular-nums; }
   .tag.ctx { color: var(--muted); background: var(--surface-2); }
   .tag.ctx.caution { color: color-mix(in srgb, var(--caution) 55%, var(--text)); background: color-mix(in srgb, var(--caution) 22%, transparent); }
   .tag.ctx.danger { color: color-mix(in srgb, var(--danger) 70%, var(--text)); background: color-mix(in srgb, var(--danger) 20%, transparent); }

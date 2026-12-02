@@ -28,6 +28,14 @@ export function untilLabel(ms, nowMs = Date.now()) {
   return `in ${Math.round(seconds / 3600)}h`
 }
 
+export function countdownLabel(ms, nowMs = Date.now()) {
+  const seconds = Math.max(0, Math.ceil((ms - nowMs) / 1000))
+  const pad = (n) => String(n).padStart(2, '0')
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  return hours ? `${hours}:${pad(minutes)}:${pad(seconds % 60)}` : `${pad(minutes)}:${pad(seconds % 60)}`
+}
+
 const SPAN_UNITS = [[86400, 'd'], [3600, 'h'], [60, 'm']]
 
 export function spanLabel(ms) {
