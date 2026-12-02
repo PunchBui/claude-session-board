@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseJob, sessionForPids, recordJob, jobStatus, inspectJob, jobTask, MAX_JOBS, JOB_ID } from '../lib/jobs.js'
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { parseJob, sessionForPids, recordJob, jobStatus, inspectJob, jobTask, jobLogAllowed, jobLogReadable, jobLogRoots, MAX_JOBS, JOB_ID } from '../lib/jobs.js'
 import { parseArgs, ancestorsOf } from '../scripts/csb-job.mjs'
 
 const body = { name: '  batch 08   dry-run ', pid: 4242, log: '/tmp/run08/dry.log', command: 'npm run migrate', ancestors: [10, 20, 'x', 0] }
@@ -88,4 +91,34 @@ test('a job keeps the start time of its process so a reused pid is not mistaken 
   const seen = []
   inspectJob(store['job-aaaaaaaa'], { alive: (entry) => { seen.push(entry.lstart); return true }, readText: () => null, mtimeOf: () => null })
   assert.deepEqual(seen, ['Mon Dec  1 16:02:03 2026'])
+})
+
+test('a job log must live in the temp directory or the board jobs directory', () => {
+  const roots = ['/tmp', '/data/board/jobs']
+  assert.equal(parseJob({ ...body, log: '/etc/passwd' }, { roots }).error, 'log must be inside the temp directory or the board jobs directory')
+  assert.equal(parseJob({ ...body, log: '/Users/me/.ssh/id_rsa' }, { roots }).error, 'log must be inside the temp directory or the board jobs directory')
+  assert.equal(parseJob({ ...body, log: '/tmp' }, { roots }).error, 'log must be inside the temp directory or the board jobs directory')
+  assert.equal(parseJob({ ...body, log: '/tmpevil/x.log' }, { roots }).error, 'log must be inside the temp directory or the board jobs directory')
+  assert.equal(parseJob({ ...body, log: '/data/board/jobs/x.log' }, { roots }).job.log, '/data/board/jobs/x.log')
+  assert.equal(parseJob({ ...body, log: '/tmp/run/x.log' }, { roots }).job.log, '/tmp/run/x.log')
+  assert.equal(jobLogAllowed('/tmp/x.log', jobLogRoots('/d')), true)
+  assert.equal(jobLogAllowed('/d/jobs/x.log', jobLogRoots('/d')), true)
+  assert.equal(jobLogAllowed('/d/focus.json', jobLogRoots('/d')), false)
+})
+
+test('a log that is a symlink out of the allowed directories is not readable', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'board-jobs-'))
+  try {
+    const outside = join(dir, 'outside.txt')
+    writeFileSync(outside, 'secret')
+    const root = join(dir, 'logs')
+    mkdirSync(root)
+    writeFileSync(join(root, 'ok.log'), 'fine')
+    symlinkSync(outside, join(root, 'link.log'))
+    assert.equal(jobLogReadable(join(root, 'ok.log'), [root]), true)
+    assert.equal(jobLogReadable(join(root, 'link.log'), [root]), false)
+    assert.equal(jobLogReadable(outside, [root]), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

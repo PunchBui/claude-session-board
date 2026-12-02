@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { recordWhenSent, actionFrom, isTrackedRoute, promptKind, recordAction, summarizeActions, MAX_ACTIONS, SHOWN_TTL_MS, replyShape, parseShown } from '../lib/actions.js'
+import { recordWhenSent, ABORTED_STATUS, actionFrom, isTrackedRoute, promptKind, recordAction, summarizeActions, MAX_ACTIONS, SHOWN_TTL_MS, replyShape, parseShown } from '../lib/actions.js'
 
 const MR = 'https://gitlab.example.com/t/r/-/merge_requests/1'
 const SESSION = 'local_5dd7e1f0-0000-4000-8000-000000000001'
@@ -126,4 +126,21 @@ test('the summary separates typed-after-chips, shown and chip clicks', () => {
   ]
   const actions = Object.fromEntries(summarizeActions(log, { now: 20 }).map((a) => [a.action, a.count]))
   assert.deepEqual(actions, { '/api/prompt typed-after-chips:yes': 1, '/api/prompt chip:Yes': 1, '/api/chips/shown Yes,No': 1 })
+})
+
+test('a request closed before its response finished is logged as aborted', () => {
+  const res = Object.assign(new EventEmitter(), { statusCode: 200, writableFinished: false })
+  const seen = []
+  recordWhenSent(res, (status) => seen.push(status))
+  res.emit('close')
+  assert.deepEqual(seen, [ABORTED_STATUS])
+  const done = Object.assign(new EventEmitter(), { statusCode: 200, writableFinished: true })
+  recordWhenSent(done, (status) => seen.push(status))
+  done.emit('close')
+  assert.deepEqual(seen, [ABORTED_STATUS, 200])
+})
+
+test('the board auto-focus posts are not logged as user actions', () => {
+  assert.equal(isTrackedRoute('/api/focus'), false)
+  assert.equal(isTrackedRoute('/api/focus/order'), false)
 })

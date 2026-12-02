@@ -45,11 +45,13 @@ import { recordReview, withReviews } from './lib/reviewlog.js'
 import { resolveLocal, resolveWithBase, imageType, fileKind, isHtmlFile, contentDisposition, parseRange, withSizeReporter } from './lib/localfile.js'
 import { createRemoteCache, createCanonicalCache, resolveFolders, withFolders, siblingFolders, settleWithin } from './lib/mrfolder.js'
 import { originUrl } from './lib/git.js'
-import { readRemoteConfig, isAuthed, safeEqual, sessionCookie, createLoginLimiter, clientKey, crossOrigin, LOGIN_PAGE } from './lib/remote.js'
+import { readRemoteConfig, isAuthed, safeEqual, sessionCookie, createLoginLimiter, clientKey, isRemoteRequest, sameOriginFetch, crossOrigin, LOGIN_PAGE } from './lib/remote.js'
 import { createBoardStore, boardRaw, keptBoardIds, evictionOrder } from './lib/boardsessions.js'
 import { createTitler } from './lib/autotitle.js'
 import { readJsonBody, readBytes, BodyTooLargeError, BadBodyError } from './lib/body.js'
-import { setBounded } from './lib/cache.js'
+import { readSessionFiles } from './lib/sessionread.js'
+import { setBounded, memoizeFor } from './lib/cache.js'
+import { BROADCAST_LIMIT } from './public/guards.js'
 import { settleForce } from './lib/queue.js'
 import { pruneOldFiles } from './lib/prune.js'
 import { drivesLoops, dueTicks, pendingTicks } from './lib/loopdriver.js'
@@ -63,7 +65,7 @@ import { createExperimentScanner, buildExperiments, keysToCheck, parseStatusRepo
 import { createImagineCache, findAsar, widgetPage } from './lib/imagine.js'
 import { runArgs } from './lib/visualize-mcp.js'
 import { guidanceArgs } from './lib/guidance.js'
-import { parseJob, sessionForPids, recordJob, inspectJob, jobTask, JOB_ID } from './lib/jobs.js'
+import { parseJob, sessionForPids, recordJob, inspectJob, jobTask, jobLogRoots, jobLogReadable, JOB_ID } from './lib/jobs.js'
 
 const PORT = Number(process.env.PORT ?? 4747)
 const HOST = '127.0.0.1'
@@ -123,7 +125,7 @@ const REMOTE_HOSTS = new Set(remote.hosts)
 for (const host of REMOTE_HOSTS) ALLOWED_ORIGINS.add(`https://${host}`)
 const loginLimiter = createLoginLimiter()
 // Static files the browser fetches without cookies (install prompt, icons). They hold nothing private.
-const PUBLIC_ASSETS = new Set(['/manifest.webmanifest', '/favicon.png', '/favicon.svg', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png'])
+const PUBLIC_ASSETS = new Set(['/manifest.webmanifest', '/favicon.png', '/favicon.ico', '/favicon.svg', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png'])
 const PAGES = new Set(['/', '/focus', '/loops', '/background', '/mrs', '/flow', '/search', '/usage', '/skills', '/schedule', '/experiments'])
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
 const ALIASES = { 'favicon.ico': 'favicon.png' }
@@ -156,6 +158,7 @@ let guardState = guardStatus(null)
 let watches = []
 let firingWatches = false
 let firingRoutines = false
+let ticking = false
 let customSnippets = null
 const indexStatus = { done: 0, total: 0, running: false }
 
@@ -226,20 +229,15 @@ function keepTitle(raw) {
   return raw
 }
 
-async function readDesktopRaws() {
+async function readDesktopRead() {
+  const listed = await readdir(SESSIONS_DIR).then(() => true, (error) => error.code === 'ENOENT')
+  if (!listed) return { raws: [], complete: false }
   const files = await findSessionFiles(SESSIONS_DIR)
-  const parsed = await Promise.all(
-    files.map(async (file) => {
-      try {
-        const raw = JSON.parse(await readFile(file, 'utf8'))
-        return raw.sessionId ? raw : null
-      } catch {
-        return null
-      }
-    })
-  )
-  return parsed.filter(Boolean).map(keepTitle)
+  const { raws, complete } = await readSessionFiles(files, (file) => readFile(file, 'utf8'))
+  return { raws: raws.map(keepTitle), complete }
 }
+
+const readDesktopRaws = async () => (await readDesktopRead()).raws
 
 async function readRawSessions() {
   const [desktop, board] = await Promise.all([readDesktopRaws(), boardRaws()])
@@ -625,6 +623,7 @@ async function runGuards() {
   for (const id of turn) {
     const guard = guards[id]
     if (!(await findRaw(id))) {
+      if (!boardStore.find(id) && !(await readDesktopRead()).complete) continue
       const { [id]: gone, ...rest } = guards
       guards = rest
       changed = true
@@ -721,6 +720,8 @@ async function fireDueWatches() {
 }
 
 async function tick() {
+  if (ticking) return
+  ticking = true
   try {
     await fireDueRoutines()
     await fireDueWatches()
@@ -728,6 +729,8 @@ async function tick() {
     await pump()
   } catch (error) {
     console.error(`scheduler tick: ${describeError(error)}`)
+  } finally {
+    ticking = false
   }
 }
 
@@ -984,20 +987,24 @@ async function scannedSessions() {
   }).filter((entry) => entry.state)
 }
 
+const JOB_LOG_ROOTS = jobLogRoots(DATA_DIR)
+
+const jobAlive = ({ pid, lstart }) => {
+  try {
+    process.kill(pid, 0)
+  } catch (error) {
+    if (error.code !== 'EPERM') return false
+  }
+  if (!lstart) return true
+  try {
+    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).trim() === lstart
+  } catch {
+    return false
+  }
+}
+
 const jobIo = {
-  alive: ({ pid, lstart }) => {
-    try {
-      process.kill(pid, 0)
-    } catch (error) {
-      if (error.code !== 'EPERM') return false
-    }
-    if (!lstart) return true
-    try {
-      return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).trim() === lstart
-    } catch {
-      return false
-    }
-  },
+  alive: memoizeFor(jobAlive, ({ pid, lstart }) => `${pid}|${lstart ?? ''}`, 5000),
   readText: (path) => {
     try {
       return readFileSync(path, 'utf8')
@@ -1073,7 +1080,7 @@ async function backgroundHistory() {
 
 async function detachedOutput(sessionId, taskId) {
   const job = (jobsBySession.get(sessionId) ?? []).find((item) => item.id === taskId)
-  if (!job) return { available: false }
+  if (!job || !jobLogReadable(job.log, JOB_LOG_ROOTS)) return { available: false }
   try {
     const info = await stat(job.log)
     const start = Math.max(0, info.size - OUTPUT_TAIL_BYTES)
@@ -1403,13 +1410,7 @@ const postRoutes = {
     const entry = before[body.url]
     if (!entry || !isBabysitActive(entry.state)) return json(res, 409, { error: 'no active babysit on this merge request' })
     if (entry.sessionId) {
-      schedules = schedules.filter((item) => !(item.id === entry.sessionId && isBabysitPrompt(item.prompt)))
-      await persistSchedules()
-      const queue = queues.get(entry.sessionId)
-      if (queue) {
-        queue.items = queue.items.filter((item) => !isBabysitPrompt(item.prompt))
-        await persistQueues()
-      }
+      await clearBabysitChecks(entry.sessionId, body.url)
       manager.stopPrompt(entry.sessionId)
     }
     return json(res, 200, { ok: true, babysit: store[body.url] })
@@ -1427,7 +1428,7 @@ const postRoutes = {
     return json(res, 200, { ok: true, deploy: after[body.url] })
   },
   async '/api/jobs'(body, res) {
-    const parsed = parseJob(body)
+    const parsed = parseJob(body, { roots: JOB_LOG_ROOTS })
     if (parsed.error) return json(res, 400, { error: parsed.error })
     const sessionId = parsed.job.sessionId ?? sessionForPids(parsed.job.ancestors, manager.trackedRuns())
     if (!sessionId || !SESSION_ID.test(sessionId) || !(await findRaw(sessionId))) return json(res, 409, { error: 'could not tell which board session started this job' })
@@ -1615,9 +1616,11 @@ const postRoutes = {
   },
   async '/api/queue/remove'(body, res) {
     if (!SESSION_ID.test(body.id ?? '')) return json(res, 400, { error: 'bad request' })
-    const queue = queueFor(body.id)
-    queue.items = queue.items.filter((item) => item.qid !== body.qid)
-    await persistQueues()
+    const queue = queues.get(body.id)
+    if (queue) {
+      queue.items = queue.items.filter((item) => item.qid !== body.qid)
+      await persistQueues()
+    }
     return json(res, 200, { queue: publicQueue(body.id) })
   },
   async '/api/chips/shown'(body, res) {
@@ -1629,8 +1632,8 @@ const postRoutes = {
   },
   async '/api/queue/force'(body, res) {
     if (!SESSION_ID.test(body.id ?? '')) return json(res, 400, { error: 'bad request' })
-    const queue = queueFor(body.id)
-    const item = queue.items.find((entry) => entry.qid === body.qid)
+    const queue = queues.get(body.id)
+    const item = queue?.items.find((entry) => entry.qid === body.qid)
     if (!item) return json(res, 404, { error: 'queued message not found' })
     const interrupting = manager.runFor(body.id)?.state === 'running'
     const wasPaused = queue.paused
@@ -1649,14 +1652,15 @@ const postRoutes = {
   },
   async '/api/queue/resume'(body, res) {
     if (!SESSION_ID.test(body.id ?? '')) return json(res, 400, { error: 'bad request' })
-    queueFor(body.id).paused = false
+    const queue = queues.get(body.id)
+    if (queue) queue.paused = false
     await persistQueues()
     pump()
     return json(res, 200, { queue: publicQueue(body.id) })
   },
   async '/api/broadcast'(body, res) {
     if (isBlocked(body.prompt)) return json(res, 400, { error: BLOCKED_MESSAGE })
-    if (!validPrompt(body.prompt) || !Array.isArray(body.ids) || body.ids.length > 20) return json(res, 400, { error: 'bad request' })
+    if (!validPrompt(body.prompt) || !Array.isArray(body.ids) || body.ids.length > BROADCAST_LIMIT) return json(res, 400, { error: 'bad request' })
     const raws = await readRawSessions()
     const queued = []
     const skipped = []
@@ -1762,7 +1766,13 @@ const postRoutes = {
     const watch = watches.find((w) => w.wid === body.wid)
     if (!watch) return json(res, 404, { error: 'not found' })
     if (watch.state !== 'watching') return json(res, 409, { error: 'Resume this watch first.' })
-    await checkWatch(watch, { force: true })
+    if (firingWatches) return json(res, 409, { error: 'Watches are being checked. Try again in a moment.' })
+    firingWatches = true
+    try {
+      await checkWatch(watch, { force: true })
+    } finally {
+      firingWatches = false
+    }
     return json(res, 202, { watches })
   },
   async '/api/watches/remove'(body, res) {
@@ -2002,7 +2012,7 @@ setInterval(() => driveLoops().catch((error) => console.error(`loop driver: ${de
 setInterval(() => kickIdleBabysits().catch((error) => console.error(`babysit watchdog: ${describeError(error)}`)), 60_000)
 
 async function login(req, res) {
-  const who = clientKey(req.headers, req.socket)
+  const who = clientKey(req.headers, req.socket, { tunnel: true })
   if (loginLimiter.blocked(who)) return json(res, 429, { error: 'Too many attempts. Try again later.' })
   const body = await readBody(req)
   if (typeof body.token !== 'string' || !safeEqual(body.token, remote.token)) {
@@ -2016,9 +2026,14 @@ async function login(req, res) {
 
 createServer(async (req, res) => {
   const host = (req.headers.host ?? '').toLowerCase()
-  const viaTunnel = REMOTE_HOSTS.has(host)
-  if (!ALLOWED_HOSTS.has(host) && !viaTunnel) return send(res, 403, 'forbidden', 'text/plain')
-  const url = new URL(req.url, `http://${host}`)
+  const viaTunnel = isRemoteRequest(req.headers, REMOTE_HOSTS)
+  if (!ALLOWED_HOSTS.has(host) && !REMOTE_HOSTS.has(host)) return send(res, 403, 'forbidden', 'text/plain')
+  let url
+  try {
+    url = new URL(req.url, `http://${host}`)
+  } catch {
+    return json(res, 400, { error: 'bad request' })
+  }
   try {
     if (viaTunnel && !isAuthed(req.headers.cookie, remote.token) && !PUBLIC_ASSETS.has(url.pathname)) {
       if (req.method === 'POST' && url.pathname === '/api/login') {
@@ -2044,6 +2059,7 @@ createServer(async (req, res) => {
       return await route(body, res)
     }
     if (req.method !== 'GET') return send(res, 405, 'method not allowed', 'text/plain')
+    if (url.pathname.startsWith('/api/') && !sameOriginFetch(req.headers)) return send(res, 403, 'forbidden', 'text/plain')
     if (url.pathname === '/api/upload') return await serveUpload(res, url)
     const route = getRoutes[url.pathname]
     if (route) return await route(url, res, req)

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readRemoteConfig, sessionValue, sessionCookie, cookieOf, isAuthed, safeEqual, createLoginLimiter, clientKey, crossOrigin, LOGIN_PAGE } from '../lib/remote.js'
+import { readRemoteConfig, sessionValue, sessionCookie, cookieOf, isAuthed, safeEqual, createLoginLimiter, clientKey, forwardedHeaders, isRemoteRequest, sameOriginFetch, crossOrigin, LOGIN_PAGE } from '../lib/remote.js'
 
 const TOKEN = 'a'.repeat(32)
 const fileWith = async (value) => {
@@ -97,10 +97,10 @@ test('the login page posts to /api/login', () => {
 })
 
 test('the login limiter key falls back to the socket address so anonymous callers do not share one bucket', () => {
-  assert.equal(clientKey({ 'cf-connecting-ip': '1.2.3.4' }, { remoteAddress: '9.9.9.9' }), '1.2.3.4')
-  assert.equal(clientKey({ 'x-forwarded-for': '5.6.7.8, 10.0.0.1' }, { remoteAddress: '9.9.9.9' }), '5.6.7.8')
+  assert.equal(clientKey({ 'cf-connecting-ip': '1.2.3.4' }, { remoteAddress: '9.9.9.9' }, { tunnel: true }), '1.2.3.4')
+  assert.equal(clientKey({ 'x-forwarded-for': '5.6.7.8, 10.0.0.1' }, { remoteAddress: '9.9.9.9' }, { tunnel: true }), '5.6.7.8')
   assert.equal(clientKey({}, { remoteAddress: '127.0.0.1' }), '127.0.0.1')
-  assert.equal(clientKey({ 'x-forwarded-for': ' ' }, { remoteAddress: '127.0.0.1' }), '127.0.0.1')
+  assert.equal(clientKey({ 'x-forwarded-for': ' ' }, { remoteAddress: '127.0.0.1' }, { tunnel: true }), '127.0.0.1')
   assert.equal(clientKey({}, undefined), '')
 })
 
@@ -110,4 +110,28 @@ test('only a request that names a different origin is cross-origin', () => {
   assert.equal(crossOrigin({ origin: 'http://localhost:4747' }, allowed), false)
   assert.equal(crossOrigin({ origin: 'https://evil.example' }, allowed), true)
   assert.equal(crossOrigin({ origin: 'null' }, allowed), true)
+})
+
+test('a direct connection is keyed by its socket address, whatever headers it sends', () => {
+  const socket = { remoteAddress: '127.0.0.1' }
+  assert.equal(clientKey({ 'cf-connecting-ip': '1.2.3.4', 'x-forwarded-for': '5.6.7.8' }, socket), '127.0.0.1')
+  assert.equal(clientKey({ 'cf-connecting-ip': '1.2.3.4' }, socket, { tunnel: false }), '127.0.0.1')
+})
+
+test('a request is remote when its host is a remote host or it carries tunnel headers', () => {
+  const hosts = new Set(['board.example.ts.net'])
+  assert.equal(isRemoteRequest({ host: 'BOARD.example.ts.net' }, hosts), true)
+  assert.equal(isRemoteRequest({ host: 'localhost:4747' }, hosts), false)
+  assert.equal(isRemoteRequest({ host: 'localhost:4747', 'cf-connecting-ip': '1.2.3.4' }, hosts), true)
+  assert.equal(isRemoteRequest({ host: 'localhost:4747', 'x-forwarded-for': '1.2.3.4' }, hosts), true)
+  assert.equal(isRemoteRequest({ host: 'localhost:4747', 'x-forwarded-for': '1.2.3.4' }, new Set()), false)
+  assert.equal(forwardedHeaders({}), false)
+})
+
+test('a fetch is same-origin when the browser says so or sends no fetch metadata', () => {
+  assert.equal(sameOriginFetch({}), true)
+  assert.equal(sameOriginFetch({ 'sec-fetch-site': 'same-origin' }), true)
+  assert.equal(sameOriginFetch({ 'sec-fetch-site': 'none' }), true)
+  assert.equal(sameOriginFetch({ 'sec-fetch-site': 'cross-site' }), false)
+  assert.equal(sameOriginFetch({ 'sec-fetch-site': 'same-site' }), false)
 })

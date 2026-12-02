@@ -169,3 +169,21 @@ test('a switch with no value read yet has no view and no drift', () => {
   assert.equal(failed[0].error, 'timeout')
   assert.equal(failed[0].current, null)
 })
+
+test('a failed refresh keeps showing the last known value and marks it stale', async () => {
+  const mr = MR(1)
+  const id = switchId(PROD, 'global/x')
+  const scans = { [mr.url]: { kv: [{ path: 'global/x', action: 'added', whole: true }] } }
+  const switches = [{ id, project: PROD, path: 'global/x' }]
+  const good = await refreshValues({ run: async () => 'true', host: 'h', switches, cache: {}, now: 1000, force: true })
+  const failed = await refreshValues({ run: async () => { throw new Error('timeout') }, host: 'h', switches, cache: good, now: 5000, force: true })
+  assert.equal(failed[id].error, 'timeout')
+  const [item] = buildSwitches({ mrs: [mr], scans, values: failed })
+  assert.equal(item.current.value, 'true')
+  assert.equal(item.current.at, 1000)
+  assert.equal(item.current.stale, true)
+  assert.equal(item.error, 'timeout')
+  assert.equal(item.view.label, 'On')
+  const [fresh] = buildSwitches({ mrs: [mr], scans, values: good })
+  assert.equal(fresh.current.stale, false)
+})

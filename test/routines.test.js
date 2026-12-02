@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseRoutineInput, isDue, afterFire, recordRun, parseRoutinesFile, applyEdit, MAX_HISTORY } from '../lib/routines.js'
+import { parseRoutineInput, isDue, afterFire, recordRun, parseRoutinesFile, applyEdit, MAX_HISTORY, RETRY_DELAY_MS, MAX_RETRIES } from '../lib/routines.js'
 
 const NOW = Date.parse('2026-11-09T08:00:00')
 const validPrompt = (p) => typeof p === 'string' && p.trim().length > 0
@@ -126,4 +126,35 @@ test('a routine saved before history existed gets its last run as the first entr
   const [loaded] = parseRoutinesFile({ items: [old] })
   assert.deepEqual(loaded.history, [{ at: NOW, sessionId: 'local_board-old', error: null }])
   assert.deepEqual(parseRoutinesFile({ items: [{ ...old, lastSessionId: null, lastFiredAt: null }] })[0].history, [])
+})
+
+test('a one-off routine whose start failed stays on and retries later', () => {
+  const { routine } = parse({ repeat: 'none' })
+  const failed = afterFire(routine, { error: 'Too many board sessions.' }, routine.at)
+  assert.equal(failed.enabled, true)
+  assert.equal(failed.at, routine.at + RETRY_DELAY_MS)
+  assert.equal(failed.lastError, 'Too many board sessions.')
+  assert.equal(isDue(failed, routine.at + 1000), false)
+  assert.equal(isDue(failed, failed.at), true)
+  const ok = afterFire(failed, { sessionId: 'local_board-ok' }, failed.at)
+  assert.equal(ok.enabled, false)
+  assert.equal(ok.lastError, null)
+})
+
+test('a one-off routine gives up after repeated failed starts', () => {
+  const { routine } = parse({ repeat: 'none' })
+  let current = routine
+  for (let n = 0; n < MAX_RETRIES; n++) {
+    assert.equal(current.enabled, true)
+    current = afterFire(current, { error: 'folder is gone' }, current.at)
+  }
+  assert.equal(current.enabled, false)
+  assert.equal(current.runs, 0)
+})
+
+test('a repeating routine whose start failed still moves to its next time', () => {
+  const { routine } = parse()
+  const failed = afterFire(routine, { error: 'Too many board sessions.' }, routine.at)
+  assert.equal(failed.enabled, true)
+  assert.equal(failed.at, routine.at + 86_400_000)
 })

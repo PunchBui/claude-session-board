@@ -244,3 +244,21 @@ test('the default scan store holds every session a poll rescans so a poll never 
   assert.ok(MAX_SCAN_STATES >= 300)
   assert.equal(createScanStore().capacity, MAX_SCAN_STATES)
 })
+
+test('a scan queued behind a failed scan of the same file still runs', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'board-scan-'))
+  try {
+    const store = createScanStore()
+    const path = join(dir, 'late.jsonl')
+    const text = `${user('hello')}\n`
+    const size = Buffer.byteLength(text)
+    const failing = store.scan(path, size)
+    failing.catch(() => writeFileSync(path, text))
+    const queued = store.scan(path, size)
+    await assert.rejects(failing)
+    const state = await queued
+    assert.equal(state.messages.length, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
