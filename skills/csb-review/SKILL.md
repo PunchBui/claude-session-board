@@ -39,7 +39,11 @@ Answer in this session, short and ranked:
 
 - One line: what the MR does.
 - Verdict: `Looks good`, `Minor changes`, or `Needs changes`, with one sentence of reason.
-- Findings, most serious first. Each: `file:line`, what is wrong, the concrete input or state that breaks it, and the fix you would suggest. Mark each as certain or unsure.
+- Findings, grouped under exactly three headings, in this order. Leave a heading in with "None" when it is empty:
+  - **Blocked**: must be fixed before the MR can merge (wrong results, data loss, production risk, failing or missing required checks and approvals).
+  - **Major**: should be fixed in this MR, or explicitly accepted by the author (likely bugs, risky behaviour, missing tests for changed behaviour, experiment allocation problems).
+  - **Minor**: can be fixed later or ignored (small gaps, naming, optional simplifications).
+  Each finding: `file:line`, what is wrong, the concrete input or state that breaks it, and the fix you would suggest. Mark each as certain or unsure. Most serious first within a group.
 - What you did not check (files skimmed, behaviour you could not run).
 
 End by asking whether to post any of it as comments on the MR. Post nothing unless the user says so.

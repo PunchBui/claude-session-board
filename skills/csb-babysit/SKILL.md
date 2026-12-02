@@ -104,7 +104,9 @@ Work through the first row that matches:
 | Pipeline `running` / `pending` / `created` / `waiting_for_resource` | `watching`. Go to **5. Wait**. |
 | Pipeline `manual` or `skipped` or none | `needs-you`, note which job needs a human trigger. |
 | Pipeline `success`, MR not approved | Ensure a review label (**4a**), then `in-review`, **5. Wait**. |
-| Pipeline `success`, approved, no merge label | Check **4b** conditions, add the label, `ready-to-merge`, end. |
+| Pipeline `success`, approved, no merge label, `detailed_merge_status` is `status_checks_must_pass` / `external_status_checks` | Do not add the label. `in-review`, note `Waiting for external status checks`. Go to **5. Wait**. See **4c**. |
+| Pipeline `success`, approved, no merge label, `detailed_merge_status` is any other blocker (`blocked_status`, `not_approved`, `ci_must_pass`, `discussions_not_resolved`, `need_rebase`, `conflict`, `draft_status`, ...) | Do not add the label. Handle the matching case above, or `needs-you` with the status in the note. See **4c**. |
+| Pipeline `success`, approved, no merge label, `detailed_merge_status` is `mergeable` | Check **4b** conditions, add the label, `ready-to-merge`, end. |
 | Pipeline `success`, approved, a merge label already there | `ready-to-merge`, end. |
 
 **Already waiting for review** means the MR is open, not a draft, not approved, and has a review label or at least one reviewer assigned. The pipeline is still watched in that state: a later failure goes to **3. Fix** and reports `fixing`, and the state returns to `in-review` once the fix pipeline is running or passed.
@@ -177,7 +179,13 @@ If the board is unreachable, fall back to `glab mr update <iid> --label "<name>"
 
 **4a. Review label.** Only when the head pipeline is `success`, the MR is not a draft, has no conflicts, and no review label is on it yet.
 
-**4b. Merge label.** Only when all hold, checked fresh just before adding: the MR is approved, the head pipeline is `success` (not a stale pipeline for an older commit: compare the pipeline's SHA with the MR's head SHA), no conflicts, no unresolved threads (re-run the paginated count from step 2), not a draft, and no merge label is on it yet. If approval arrived but one of these fails, handle that case first. A new push after approval that resets approval means it is not approved any more: go back to waiting.
+**4b. Merge label.** Only when all hold, checked fresh just before adding: the MR is approved, the head pipeline is `success` (not a stale pipeline for an older commit: compare the pipeline's SHA with the MR's head SHA), no conflicts, no unresolved threads (re-run the paginated count from step 2), not a draft, no merge label is on it yet, and `detailed_merge_status` is `mergeable` (see **4c**). If approval arrived but one of these fails, handle that case first. A new push after approval that resets approval means it is not approved any more: go back to waiting.
+
+**4c. Merge blockers.** Re-read `detailed_merge_status` from `glab mr view <iid> --repo <project> --output json` fresh just before adding a merge label. Only `mergeable` allows it. Approval plus a green pipeline is not enough: GitLab can still be blocking on external status checks.
+- `status_checks_must_pass` / `external_status_checks`: list the checks with `glab api projects/<encoded project>/merge_requests/<iid>/status_checks` and put the pending or failed ones in the note. Pending: stay `in-review` and wait. Failed: `needs-you` naming the check. Pending for more than 2 hours: `needs-you`.
+- `checking` / `unchecked` / `preparing`: GitLab is still computing it. Wait 60 seconds and re-read once, then treat as pending.
+- `blocked_status` (blocked by another MR), `need_rebase`, `requested_changes`, or anything else unrecognised: `needs-you` with the status in the note. Never add the label to work around it.
+- A merge-result pipeline (`ref` `refs/merge-requests/<iid>/merge`) has a different SHA from the MR head by design. Treat it as current when it was created after the head commit.
 
 ## 5. Wait
 
