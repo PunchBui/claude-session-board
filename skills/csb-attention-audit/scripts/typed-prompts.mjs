@@ -41,13 +41,17 @@ const textOf = (message) => {
   return Array.isArray(content) ? content.filter((part) => part.type === 'text').map((part) => part.text).join(' ') : ''
 }
 
+const LOOP_MIN_LENGTH = 25
+const LOOP_MIN_REPEATS = 3
 const typed = new Map()
 const board = new Map()
+const typedWhere = { desktop: 0, boardPromptBox: 0 }
 let sessions = 0
 let prompts = 0
 
 for await (const file of transcripts(root)) {
   sessions += 1
+  const inSession = []
   for (const line of (await readFile(file, 'utf8')).split('\n')) {
     if (!line.includes('"type":"user"')) continue
     let entry
@@ -62,9 +66,17 @@ for await (const file of transcripts(root)) {
     const key = normalize(text)
     prompts += 1
     const kind = routinePrompts.has(key) ? 'board: routine' : BOARD.find(([pattern]) => pattern.test(key))?.[1]
-    const bucket = kind ? board : typed
-    const name = kind ?? key
+    const fromBoard = entry.entrypoint === 'sdk-cli'
+    inSession.push({ key, kind, fromBoard })
+  }
+  const perKey = new Map()
+  for (const item of inSession) perKey.set(item.key, (perKey.get(item.key) ?? 0) + 1)
+  for (const { key, kind, fromBoard } of inSession) {
+    const looped = fromBoard && key.length >= LOOP_MIN_LENGTH && perKey.get(key) >= LOOP_MIN_REPEATS
+    const name = kind ?? (looped ? `board: loop tick - ${key}` : key)
+    const bucket = kind || looped ? board : typed
     bucket.set(name, (bucket.get(name) ?? 0) + 1)
+    if (bucket === typed) typedWhere[fromBoard ? 'boardPromptBox' : 'desktop'] += 1
   }
 }
 
@@ -74,6 +86,7 @@ console.log(JSON.stringify({
   days,
   sessions,
   prompts,
+  typedWhere,
   typedTotal: [...typed.values()].reduce((sum, count) => sum + count, 0),
   repeatedTyped: top(typed, 3),
   boardAndAutomatic: top(board, 1),
