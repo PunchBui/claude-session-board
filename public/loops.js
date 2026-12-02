@@ -40,7 +40,7 @@ const when = (ms) => new Date(ms).toLocaleString([], { weekday: 'short', day: 'n
 export const ago = (ms, nowMs) => `${when(ms)} (${spanLabel(nowMs - ms)} ago)`
 const ahead = (ms, nowMs) => (ms > nowMs ? `${when(ms)} (in ${spanLabel(ms - nowMs)})` : `${when(ms)} (${spanLabel(nowMs - ms)} overdue)`)
 
-export const END_DETAILS = {
+const END_DETAILS = {
   deleted: 'Claude cancelled this job, usually because the thing it was watching was done.',
   fired: 'A one-shot job that ran once, as planned.',
   stopped: 'The session stopped its self-paced loop.',
@@ -79,7 +79,7 @@ export function loopTip(loop, nowMs = Date.now()) {
   return { heading, text, rows }
 }
 
-export const SESSION_STATUS = {
+const SESSION_STATUS = {
   in_progress: 'Claude is working on it, or was a moment ago.',
   review_ready: 'Claude finished a piece of work and is waiting for you to review it.',
   completed: 'The task is done.',
@@ -120,6 +120,25 @@ export function diffBackground(previous, sessions) {
       const { done, failed } = session.background
       const text = `${before} background ${before === 1 ? 'task' : 'tasks'} finished${failed ? `, ${failed} failed` : ''}`
       events.push({ id: session.id, title: session.title, kind: failed ? 'bgfailed' : 'bgdone', message: done ? text : 'Background tasks stopped' })
+    }
+  }
+  return { events, next }
+}
+
+export function diffDetached(previous, cards) {
+  const events = []
+  const next = new Set()
+  for (const card of cards) {
+    for (const task of card.backgroundTasks?.tasks ?? []) {
+      if (task.kind !== 'detached') continue
+      const key = `${card.id}:${task.id}`
+      if (task.status === 'running') {
+        next.add(key)
+        continue
+      }
+      if (!previous?.has(key)) continue
+      const failed = task.status === 'failed' || (task.exitCode ?? 0) !== 0
+      events.push({ id: card.id, title: card.title, kind: failed ? 'bgfailed' : 'bgdone', message: `${task.label ?? 'A detached job'} ${failed ? 'failed' : 'finished'}` })
     }
   }
   return { events, next }

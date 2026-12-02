@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { newScanState, absorbLine } from '../lib/scan.js'
 import { backgroundTasks, backgroundCounts, sessionBackground, safeOutputPath } from '../lib/background.js'
-import { diffBackground } from '../public/loops.js'
+import { diffBackground, diffDetached } from '../public/loops.js'
 
 const T0 = Date.parse('2026-10-30T03:00:00.000Z')
 const iso = (minutes) => new Date(T0 + minutes * 60_000).toISOString()
@@ -215,4 +215,22 @@ test('a monitor past its timeout whose expiry notice never arrived shows as expi
   assert.equal(task.durationMs, 30 * 60_000)
   assert.equal(backgroundCounts(state.background, { nowMs: T0 + 120 * 60_000, idleMs: 60_000 }).running, 0)
   assert.equal(sessionBackground(state.background, { nowMs: T0 + 120 * 60_000, idleMs: 60_000 }).running, 0)
+})
+
+const card = (tasks) => ({ id: 'c1', title: 'Deploy', backgroundTasks: { running: 0, tasks } })
+const job = (status, over = {}) => ({ id: 'j1', kind: 'detached', label: 'build', status, exitCode: null, ...over })
+
+test('diffDetached announces a detached job that stops running', () => {
+  const first = diffDetached(null, [card([job('running')])])
+  assert.equal(first.events.length, 0)
+  const done = diffDetached(first.next, [card([job('completed', { exitCode: 0 })])])
+  assert.deepEqual(done.events.map((e) => [e.id, e.kind, e.message]), [['c1', 'bgdone', 'build finished']])
+  assert.equal(diffDetached(done.next, [card([job('completed', { exitCode: 0 })])]).events.length, 0)
+})
+
+test('diffDetached reports a failed job and ignores transcript tasks and unseen jobs', () => {
+  const first = diffDetached(null, [card([job('running'), { id: 't1', kind: 'shell', status: 'running' }])])
+  const next = diffDetached(first.next, [card([job('failed', { exitCode: 2 }), { id: 't1', kind: 'shell', status: 'completed' }])])
+  assert.deepEqual(next.events.map((e) => [e.kind, e.message]), [['bgfailed', 'build failed']])
+  assert.equal(diffDetached(new Set(), [card([job('completed', { exitCode: 0 })])]).events.length, 0)
 })

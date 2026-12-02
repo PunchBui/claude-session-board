@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { newSessionIds } from '../public/autofocus.js'
+import { newSessionIds, forgetIds } from '../public/autofocus.js'
 
 const session = (id, over = {}) => ({ id, archived: false, ...over })
 
@@ -39,4 +39,10 @@ test('a session that drops out of one poll and comes back is not reported again'
   const dropped = newSessionIds(baseline, [session('a')], ['a'])
   assert.deepEqual(dropped.fresh, [])
   assert.deepEqual(newSessionIds(dropped.next, [session('a'), session('b')], ['a']).fresh, [])
+})
+
+test('forgetIds drops ids whose focus request failed so the next refresh retries them', () => {
+  const next = forgetIds(new Set(['a', 'b', 'c']), ['b'])
+  assert.deepEqual([...next], ['a', 'c'])
+  assert.deepEqual(newSessionIds(next, [session('a'), session('b'), session('c')], []).fresh, ['b'])
 })

@@ -31,6 +31,7 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
   const ui = { filter: 'open', kind: 'all', env: 'all', removed: false, query: '', open: new Set(), openSwitches: new Set(), busy: new Set(), message: null }
   try { Object.assign(ui, JSON.parse(localStorage.getItem(STORE_KEY) || '{}'), { open: new Set(), openSwitches: new Set(), busy: new Set(), message: null }) } catch {}
   let data = null
+  let actedAt = 0
 
   const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify({ filter: ui.filter, kind: ui.kind, env: ui.env, removed: ui.removed })) } catch {} }
   const set = (change) => { Object.assign(ui, change); save(); render() }
@@ -42,6 +43,7 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
     try {
       await run()
     } finally {
+      actedAt = Date.now()
       ui.busy.delete(id)
       render()
     }
@@ -73,6 +75,7 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
     await act('rescan', async () => {
       const result = await postJson('/api/experiments/rescan', {})
       if (result.ok) data = result.data
+      else ui.message = { tone: 'bad', text: result.data?.error ?? 'Could not rescan your merge requests.' }
     })
     reload()
   }
@@ -304,6 +307,7 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
       }
     },
     busy: () => ui.busy.size > 0,
+    actedSince: (at) => actedAt >= at,
     render,
   }
 }

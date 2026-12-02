@@ -1,13 +1,13 @@
 import { CONTEXT_CAUTION, CONTEXT_DANGER, contextLevel, diffAlerts } from './alerts.js'
 import { icon } from './icons.js'
 import { splitFences, parseBlocks, nestItems } from './richtext.js'
-import { newSessionIds } from './autofocus.js'
+import { newSessionIds, forgetIds } from './autofocus.js'
 import { listOps, phaseLabel } from './patch.js'
 import { warmthOf, warmthTip } from './warmth.js'
 import { quickReplies, stalledFor, lastAssistantText } from './quickreply.js'
 import { overlapFor, commitOnlyPrompt, relativeTo } from './overlapwarn.js'
 import { workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, reviewOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, mrsPollMs, failedCiBabysitTargets, pingDueTargets } from './mrs.js'
-import { diffLoops, withoutTickFinishes, untilLabel, spanLabel as shortSpan, loopTip, statusTip, byLatestEnded, diffBackground } from './loops.js'
+import { diffLoops, withoutTickFinishes, untilLabel, spanLabel as shortSpan, loopTip, statusTip, byLatestEnded, diffBackground, diffDetached } from './loops.js'
 import { SCOPE_FILTERS, SKILL_SORTS, dailyUses, dayKeys, scopeLabel, skillCounts, skillTemperature, skillTip, summarize, usesInRange, visibleSkills } from './skills.js'
 import { attachTip, hideTip } from './tip.js'
 import { DraftStore } from './drafts.js'
@@ -66,6 +66,7 @@ const state = {
   loopSnap: null,
   backgroundSnap: null,
   knownIds: null,
+  detachedSnap: null,
   unseen: 0,
   attachments: new Map(),
   search: { timer: null, runId: 0 },
@@ -74,10 +75,10 @@ const state = {
   schedule: { data: null, at: 0, built: false },
   watches: { data: null, at: 0, built: false, kinds: new Map() },
   overlaps: { items: [], at: 0 },
-  loops: { data: null, at: 0 },
+  loops: { data: null, at: 0, failed: false },
   timeline: { at: 0 },
-  background: { data: null, at: 0, output: new Map(), loading: new Set() },
-  sideChats: { data: null, at: 0, cards: new Map(), fetched: new Map(), loading: new Set(), open: new Set(), starting: new Set(), drafts: new Map(), notes: new Map(), pending: new Map(), closedOpen: false },
+  background: { data: null, at: 0, failed: false, output: new Map(), outputFailedAt: new Map(), loading: new Set() },
+  sideChats: { data: null, at: 0, failed: false, failedCards: new Set(), cards: new Map(), fetched: new Map(), loading: new Set(), open: new Set(), starting: new Set(), drafts: new Map(), notes: new Map(), pending: new Map(), closedOpen: false },
   panel: { open: false, tab: 'background', scope: 'session', closed: new Set(), opened: new Set(), finishedOpen: false, endedOpen: false },
   mrs: { data: null, filter: 'all', temp: null, at: 0, loading: false, manual: false, picked: [], scrolled: false },
   flow: { at: 0, timer: null },
@@ -1475,7 +1476,7 @@ async function askIfStuck(c, reply) {
     return resync()
   }
   const forced = await postJson('/api/queue/force', { id: c.id, qid: item.qid })
-  if (!forced.ok) toast({ id: 'force-send', title: 'Could not send now', kind: 'finished', message: forced.data?.error ?? 'Could not send' })
+  if (!forced.ok) toast({ id: 'force-send', title: 'Could not send now', kind: 'failed', message: forced.data?.error ?? 'Could not send' })
   setNote(c.id, null)
   state.signature = ''
   await refresh()
@@ -1602,7 +1603,7 @@ function renderQueue(c, after = resync) {
       if (!result.ok) {
         force.disabled = false
         force.textContent = 'Send now'
-        toast({ id: 'force-send', title: 'Could not send now', kind: 'finished', message: result.data?.error ?? 'Could not send' })
+        toast({ id: 'force-send', title: 'Could not send now', kind: 'failed', message: result.data?.error ?? 'Could not send' })
       }
       after()
     }
@@ -1907,7 +1908,7 @@ function renderComposer(c) {
   if (warning) dock.append(warning)
   const replies = quickReplies(c)
   if (replies.length) {
-    reportChips(c, replies)
+    if (state.tab === 'focus') reportChips(c, replies)
     const chips = el('div', 'quick-replies')
     for (const reply of replies) {
       const chip = el('button', 'quick-reply', reply.label)
@@ -3556,7 +3557,11 @@ async function runSearch() {
     if (runId !== state.search.runId || state.tab !== 'search') return
     renderSearch(data)
     if (data.indexed.running) state.search.timer = setTimeout(runSearch, 2500)
-  } catch {}
+  } catch {
+    if (runId !== state.search.runId || state.tab !== 'search') return
+    $('search-status').textContent = 'Could not reach the board server. Retrying…'
+    state.search.timer = setTimeout(runSearch, 5000)
+  }
 }
 
 const metricValue = (bucket, metric) => (metric === 'output' ? bucket.output : metric === 'fresh' ? bucket.input + bucket.cacheWrite : bucket.cacheRead)
@@ -4455,7 +4460,7 @@ async function fetchMrs(force) {
     }
   } finally {
     state.mrs.loading = false
-    state.mrs.at = state.mrs.data?.refreshing ? Date.now() - (mrsPollMs(mrHasWorking()) - 5_000) : Date.now()
+    state.mrs.at = state.mrs.data?.refreshing || !state.mrs.data ? Date.now() - (mrsPollMs(mrHasWorking()) - 5_000) : Date.now()
     renderMrsLoading()
   }
 }
@@ -4862,9 +4867,13 @@ async function loadGuardList() {
   } catch {}
 }
 
+const watchesRequest = latestOnly()
+
 async function loadWatches() {
+  const isLatest = watchesRequest()
   try {
     const { watches } = await getJson('/api/watches')
+    if (!isLatest()) return
     const before = new Map((state.watches.data ?? []).map((w) => [w.wid, w.state]))
     for (const w of watches) {
       if (w.state === 'done' && before.has(w.wid) && before.get(w.wid) !== 'done') toast({ id: w.sessionId ?? w.wid, title: 'Watch finished', kind: 'finished', message: `${w.name}${w.lastNote ? `: ${w.lastNote}` : ''}` })
@@ -4877,7 +4886,10 @@ async function loadWatches() {
 
 async function watchAction(path, body) {
   const { ok, data } = await postJson(path, body)
-  if (data.watches) state.watches.data = data.watches
+  if (data.watches) {
+    watchesRequest()
+    state.watches.data = data.watches
+  }
   if (!ok) toast({ id: 'watch-error', title: 'Watch', kind: 'failed', message: data.error ?? 'Something went wrong.' })
   renderWatches()
 }
@@ -5076,10 +5088,16 @@ async function loadTimeline() {
 async function loadLoops() {
   try {
     state.loops.data = await getJson('/api/loops')
+    state.loops.failed = false
     state.loops.at = Date.now()
     timeline.update({ loops: state.loops.data.loops })
     renderTaskPanel()
-  } catch {}
+  } catch {
+    if (!state.loops.data && !state.loops.failed) {
+      state.loops.failed = true
+      renderTaskPanel()
+    }
+  }
 }
 
 const BG_LABELS = { running: 'Running', completed: 'Completed', failed: 'Failed', killed: 'Killed', stopped: 'Stopped', expired: 'Expired', unknown: 'Unknown' }
@@ -5188,12 +5206,15 @@ function taskDetail(task) {
   }
   if (task.hasOutput) {
     const out = state.background.output.get(key)
-    if (!out && !state.background.loading.has(key)) {
+    const failedAt = state.background.outputFailedAt.get(key)
+    if (!out && !state.background.loading.has(key) && (!failedAt || Date.now() - failedAt > OUTPUT_RETRY_MS)) {
       state.background.loading.add(key)
       fetchBackgroundOutput(task).then(() => { state.background.loading.delete(key); renderTaskPanel(state.panelSelected) })
     }
-    const text = out ? (out.available ? `${out.truncated ? '… (showing the last part)\n' : ''}${out.text}` : 'Output is no longer available.') : 'Loading output…'
-    box.append(el('pre', 'tp-out', text.trim() ? text : 'No output yet'))
+    const text = out ? (out.available ? `${out.truncated ? '… (showing the last part)\n' : ''}${out.text}` : 'Output is no longer available.') : failedAt ? 'Could not load the output. Retrying…' : 'Loading output…'
+    const pre = el('pre', 'tp-out', text.trim() ? text : 'No output yet')
+    pre.dataset.tp = key
+    box.append(pre)
   } else if (!task.events.length) box.append(el('div', 'tp-note', 'No output recorded.'))
   return box
 }
@@ -5402,7 +5423,7 @@ function sideChatDetail(r, showParent) {
   const log = el('div', 'sc-log')
   log.dataset.sc = r.id
   const asks = card ? renderAsks(card, () => loadSideChat(r.id)) : null
-  if (!card) log.append(el('div', 'tp-note', 'Loading…'))
+  if (!card) log.append(sc.failedCards.has(r.id) ? retryNotice('Could not load this side chat.', () => { sc.failedCards.delete(r.id); renderTaskPanel(state.panelSelected); loadSideChat(r.id) }) : el('div', 'tp-note', 'Loading…'))
   else {
     chatBase = card.cwd ?? ''
     const messages = card.details?.chat ?? []
@@ -5509,9 +5530,15 @@ function sideChatsBody(selected, sessionId) {
 async function loadSideChats() {
   try {
     state.sideChats.data = await getJson('/api/side-chats')
+    state.sideChats.failed = false
     state.sideChats.at = Date.now()
     renderTaskPanel()
-  } catch {}
+  } catch {
+    if (!state.sideChats.data && !state.sideChats.failed) {
+      state.sideChats.failed = true
+      renderTaskPanel()
+    }
+  }
 }
 
 async function loadSideChat(id) {
@@ -5524,6 +5551,7 @@ async function loadSideChat(id) {
     if (card?.id) {
       changed = JSON.stringify(card) !== JSON.stringify(sc.cards.get(id))
       sc.cards.set(id, card)
+      sc.failedCards.delete(id)
       sc.fetched.set(id, Date.now())
       const pending = sc.pending.get(id)
       const failed = ['failed', 'stalled'].includes(card.run?.state) && card.run.startedAt >= (pending?.at ?? 0) - 5000
@@ -5532,7 +5560,12 @@ async function loadSideChat(id) {
         changed = true
       }
     }
-  } catch {}
+  } catch {
+    if (!sc.cards.has(id) && !sc.failedCards.has(id)) {
+      sc.failedCards.add(id)
+      changed = true
+    }
+  }
   sc.loading.delete(id)
   if (changed) renderTaskPanel()
 }
@@ -5614,14 +5647,21 @@ function renderTaskPanel(selected = state.panelSelected) {
   const body = el('div', 'tp-body')
   const tab = state.panel.tab
   const loaded = tab === 'details' ? true : tab === 'background' ? state.background.data : tab === 'loops' ? state.loops.data : state.sideChats.data
-  if (!loaded) body.append(panelEmpty('Loading…'))
+  const retries = { background: [state.background, loadBackground, 'background tasks'], loops: [state.loops, loadLoops, 'loops'], sidechats: [state.sideChats, loadSideChats, 'side chats'] }[tab]
+  if (!loaded && retries?.[0].failed) body.append(retryNotice(`Could not load the ${retries[2]}.`, () => { retries[0].failed = false; renderTaskPanel(selected); retries[1]() }))
+  else if (!loaded) body.append(panelEmpty('Loading…'))
   else body.append(tab === 'details' ? detailsBody(selected) : tab === 'background' ? backgroundBody(tasks, !sessionId) : tab === 'loops' ? loopsBody(loops, !sessionId) : sideChatsBody(selected, sessionId))
   const focused = document.activeElement
   const keep = panel.contains(focused) ? focused.dataset?.keep : null
   const caret = keep && 'selectionStart' in focused ? [focused.selectionStart, focused.selectionEnd] : null
   const logs = new Map([...panel.querySelectorAll('.sc-log')].map((log) => [log.dataset.sc, { top: log.scrollTop, stick: log.scrollHeight - log.clientHeight - log.scrollTop < 40 }]))
+  const outs = new Map([...panel.querySelectorAll('.tp-out')].map((out) => [out.dataset.tp, { top: out.scrollTop, stick: out.scrollHeight - out.clientHeight - out.scrollTop < 40 }]))
   panel.replaceChildren(...(tab === 'details' ? [head, body] : [head, scope, body]))
   body.scrollTop = keepScroll
+  for (const out of panel.querySelectorAll('.tp-out')) {
+    const was = outs.get(out.dataset.tp)
+    if (was) out.scrollTop = was.stick ? out.scrollHeight : was.top
+  }
   for (const log of panel.querySelectorAll('.sc-log')) {
     const was = logs.get(log.dataset.sc)
     log.scrollTop = !was || was.stick ? log.scrollHeight : was.top
@@ -5643,19 +5683,34 @@ async function fetchBackgroundOutput(task) {
   const key = taskKey(task)
   try {
     state.background.output.set(key, await getJson(`/api/background/output?session=${encodeURIComponent(task.sessionId)}&task=${encodeURIComponent(task.id)}`))
+    state.background.outputFailedAt.delete(key)
   } catch {
-    state.background.output.set(key, { available: false })
+    state.background.outputFailedAt.set(key, Date.now())
   }
 }
 
+const OUTPUT_RETRY_MS = 10_000
+
+const backgroundRequest = latestOnly()
+
 async function loadBackground() {
+  const isLatest = backgroundRequest()
   try {
-    state.background.data = await getJson('/api/background')
+    const data = await getJson('/api/background')
+    if (!isLatest()) return
+    state.background.data = data
+    state.background.failed = false
     state.background.at = Date.now()
-    const stale = state.background.data.tasks.filter((task) => task.hasOutput && taskOpen(task) && (task.status === 'running' || !state.background.output.has(taskKey(task))))
+    const stale = data.tasks.filter((task) => task.hasOutput && taskOpen(task) && (task.status === 'running' || !state.background.output.has(taskKey(task))))
     await Promise.all(stale.map(fetchBackgroundOutput))
+    if (!isLatest()) return
     renderTaskPanel()
-  } catch {}
+  } catch {
+    if (isLatest() && !state.background.data && !state.background.failed) {
+      state.background.failed = true
+      renderTaskPanel()
+    }
+  }
 }
 
 function loadTaskData() {
@@ -5688,10 +5743,15 @@ async function loadFlow() {
   } catch {}
 }
 
+const experimentsRequest = latestOnly()
+
 async function loadExperiments() {
   clearTimeout(state.experiments.timer)
+  const isLatest = experimentsRequest()
+  const startedAt = Date.now()
   try {
     const data = await getJson('/api/experiments')
+    if (!isLatest() || experimentsView.actedSince(startedAt)) return
     state.experiments.at = Date.now()
     experimentsView.update(data)
     if (data.scan?.running || data.mrsLoading) state.experiments.timer = setTimeout(() => { if (state.tab === 'experiments') loadExperiments() }, 4000)
@@ -5988,12 +6048,15 @@ function detectEvents(sessions, cards) {
     const background = diffBackground(state.backgroundSnap, sessions)
     state.alertSnap = alerts.next
     state.loopSnap = loops.next
+    const detached = diffDetached(state.detachedSnap, cards)
     state.backgroundSnap = background.next
-    return hadBaseline ? [...withoutTickFinishes(alerts.events, loops.events), ...loops.events, ...background.events] : []
+    state.detachedSnap = detached.next
+    return hadBaseline ? [...withoutTickFinishes(alerts.events, loops.events), ...loops.events, ...background.events, ...detached.events] : []
   } catch {
     state.alertSnap = null
     state.loopSnap = null
     state.backgroundSnap = null
+    state.detachedSnap = null
     return []
   }
 }
@@ -6005,7 +6068,9 @@ async function refreshBoard() {
     const { fresh, next: knownIds } = newSessionIds(state.knownIds, sessions, focus.ids)
     state.knownIds = knownIds
     if (fresh.length) {
-      for (const id of fresh) await postJson('/api/focus', { id, focused: true })
+      const failed = []
+      for (const id of fresh) if (!(await postJson('/api/focus', { id, focused: true })).ok) failed.push(id)
+      if (failed.length) state.knownIds = forgetIds(knownIds, failed)
       focus = await getJson('/api/focus')
     }
     const events = detectEvents(sessions, focus.cards)
@@ -6424,7 +6489,7 @@ $('broadcast-open').replaceChildren(icon('megaphone', { size: 16 }), el('span', 
 $('focus-clear').replaceChildren(icon('list-x', { size: 16 }), el('span', 'lbl', 'Clean all'))
 $('side-collapse').replaceChildren(icon('panel-left', { size: 18 }))
 // Page menu: an icon per page, so the collapsed sidebar can show icons alone.
-for (const [name, shape] of Object.entries({ all: 'list', focus: 'star', mrs: 'git-pull-request', flow: 'workflow', search: 'search', usage: 'bar-chart', skills: 'zap', schedule: 'calendar' })) {
+for (const [name, shape] of Object.entries({ all: 'list', focus: 'star', mrs: 'git-pull-request', flow: 'workflow', experiments: 'flask', search: 'search', usage: 'bar-chart', skills: 'zap', schedule: 'calendar' })) {
   const tab = $(`tab-${name}`)
   tab.prepend(icon(shape, { size: 16 }))
   tab.title = tab.querySelector('.tab-label').textContent

@@ -6,3 +6,5 @@ export function newSessionIds(known, sessions, focusIds) {
     .map((s) => s.id)
   return { fresh, next }
 }
+
+export const forgetIds = (known, ids) => new Set([...known].filter((id) => !ids.includes(id)))
