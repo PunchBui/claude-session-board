@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { newScanState, absorbLine } from '../lib/scan.js'
-import { backgroundTasks, backgroundCounts, sessionBackground, safeOutputPath } from '../lib/background.js'
+import { backgroundTasks, backgroundCounts, sessionBackground, safeOutputPath, sleepWaitOf } from '../lib/background.js'
 import { diffBackground, diffDetached } from '../public/loops.js'
 
 const T0 = Date.parse('2026-10-30T03:00:00.000Z')
@@ -50,6 +50,65 @@ test('foreground commands are ignored', () => {
   feed(state, use('t1', 'Bash', { command: 'ls' }, 0))
   feed(state, result('t1', 'file', {}, 0))
   assert.equal(tasks(state).length, 0)
+})
+
+test('a foreground sleep of 30 seconds or more shows as a wait until its result arrives', () => {
+  const state = newScanState()
+  feed(state, use('s1', 'Bash', { command: 'sleep 120 && gh run view', description: 'Wait for the deploy' }, 0))
+  const [running] = tasks(state, 1)
+  assert.equal(running.kind, 'wait')
+  assert.equal(running.status, 'running')
+  assert.equal(running.description, 'Wait for the deploy')
+  assert.equal(running.timeoutMs, 120_000)
+  feed(state, result('s1', 'ok', {}, 2))
+  const [done] = tasks(state, 3)
+  assert.equal(done.status, 'completed')
+  assert.equal(done.endedAt, T0 + 2 * 60_000)
+  assert.equal(done.durationMs, 2 * 60_000)
+})
+
+test('an interrupted wait is stopped', () => {
+  const state = newScanState()
+  feed(state, use('s1', 'Bash', { command: 'sleep 300' }, 0))
+  feed(state, result('s1', 'interrupted', { interrupted: true }, 1))
+  assert.equal(tasks(state, 2)[0].status, 'stopped')
+})
+
+test('short sleeps and commands without a sleep are not waits', () => {
+  assert.equal(sleepWaitOf({ command: 'sleep 5 && ls' }), null)
+  assert.equal(sleepWaitOf({ command: 'sleep 0.5' }), null)
+  assert.equal(sleepWaitOf({ command: 'ls -la' }), null)
+  assert.equal(sleepWaitOf({ command: 'echo "sleepy 90"' }), null)
+  assert.deepEqual(sleepWaitOf({ command: 'sleep 2m' }), { ms: 120_000 })
+  assert.deepEqual(sleepWaitOf({ command: 'sleep 20; sleep 20' }), { ms: 40_000 })
+})
+
+test('a sleep-and-poll loop is a wait whatever the sleep length, limited by the Bash timeout', () => {
+  assert.deepEqual(sleepWaitOf({ command: 'until curl -sf localhost:4747; do sleep 2; done', timeout: 180000 }), { ms: 180000 })
+  assert.deepEqual(sleepWaitOf({ command: 'while true; do check; sleep 5; done' }), { ms: null })
+})
+
+test('words inside a heredoc body or a different loop do not make a wait', () => {
+  const script = "python3 - <<'E'\nwhile True:\n    print('sleep 90')\nE"
+  assert.equal(sleepWaitOf({ command: script }), null)
+  assert.equal(sleepWaitOf({ command: 'while read line; do echo $line; done < f' }), null)
+  assert.deepEqual(sleepWaitOf({ command: "cat <<'E'\nx\nE\nuntil ping -c1 host; do sleep 3; done" }), { ms: null })
+})
+
+test('a wait whose result never arrives on a long-quiet session is unknown, not running', () => {
+  const state = newScanState()
+  feed(state, use('s1', 'Bash', { command: 'sleep 60' }, 0))
+  assert.equal(tasks(state, 1, 30_000)[0].status, 'running')
+  assert.equal(tasks(state, 30, 30 * 60_000)[0].status, 'unknown')
+})
+
+test('waits are listed on the session card but never counted for the finished alert', () => {
+  const state = newScanState()
+  feed(state, use('s1', 'Bash', { command: 'sleep 90' }, 0))
+  const card = sessionBackground(state.background, { nowMs: T0 + 60_000, idleMs: 0 })
+  assert.equal(card.running, 1)
+  assert.equal(card.tasks[0].kind, 'wait')
+  assert.deepEqual(backgroundCounts(state.background, { nowMs: T0 + 60_000, idleMs: 0 }), { running: 0, done: 0, failed: 0, lastEndedAt: null })
 })
 
 test('completion and failure notifications set status, exit code and end time', () => {

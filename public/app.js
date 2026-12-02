@@ -2235,7 +2235,7 @@ function renderWorking(c) {
     }
     for (const task of background.slice(0, BACKGROUND_LINES)) {
       const line = el('div', 'working-line sub')
-      line.append(icon('terminal', { size: 14 }), el('b', undefined, task.kind === 'monitor' ? 'Monitor' : 'Background'), el('span', 'what', task.label), sinceSpan(new Date(task.startedAt).toISOString()))
+      line.append(icon('terminal', { size: 14 }), el('b', undefined, task.kind === 'monitor' ? 'Monitor' : task.kind === 'wait' ? 'Waiting' : 'Background'), el('span', 'what', task.label), sinceSpan(new Date(task.startedAt).toISOString()))
       row.append(line)
     }
     if (background.length > BACKGROUND_LINES) row.append(el('div', 'working-line sub bg-more', `+${background.length - BACKGROUND_LINES} more`))
@@ -5236,7 +5236,7 @@ function taskRow(task, showSession) {
   if (showSession) title.append(el('span', 'tp-row-session', task.title))
   head.append(icon(open ? 'chevron-down' : 'chevron-right', { size: 14 }), title)
   if (running) head.append(sinceSpan(new Date(task.startedAt).toISOString()))
-  else head.append(el('span', `tp-status ${task.status}`, [BG_LABELS[task.status] ?? task.status, task.kind === 'monitor' ? '' : task.exitCode === null ? '' : `exit ${task.exitCode}`].filter(Boolean).join(' · ')))
+  else head.append(el('span', `tp-status ${task.status}`, [BG_LABELS[task.status] ?? task.status, task.kind === 'monitor' || task.kind === 'wait' ? '' : task.exitCode === null ? '' : `exit ${task.exitCode}`].filter(Boolean).join(' · ')))
   row.append(head)
   if (open) row.append(taskDetail(task))
   return row
@@ -5276,7 +5276,7 @@ function backgroundBody(tasks, showSession) {
   const frag = document.createDocumentFragment()
   const running = tasks.filter((task) => task.status === 'running').sort((a, b) => b.startedAt - a.startedAt)
   const finished = tasks.filter((task) => task.status !== 'running').sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))
-  if (!tasks.length) return panelEmpty('No background commands yet. Commands Claude runs in the background, and monitors it arms, show up here.')
+  if (!tasks.length) return panelEmpty('No background commands yet. Commands Claude runs in the background, monitors it arms, and long sleeps it waits on show up here.')
   frag.append(panelSection('Running', running.length))
   if (running.length) frag.append(...running.map((task) => taskRow(task, showSession)))
   else frag.append(panelEmpty('Nothing running.'))

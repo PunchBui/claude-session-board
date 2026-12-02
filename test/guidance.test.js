@@ -17,3 +17,7 @@ test('the guidance asks for background tasks and points detached work at the lau
   assert.match(text, /where its log is/)
   assert.match(text, /stop scheduling/)
 })
+
+test('board runs are told not to wait on a foreground sleep', () => {
+  assert.match(boardGuidance(paths), /long sleep or a sleep-and-poll loop in a foreground Bash call/)
+})
