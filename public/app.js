@@ -2245,6 +2245,10 @@ function renderWorking(c) {
 
 const BACKGROUND_LINES = 3
 
+const BUSY_SHOWN_MS = 2 * 60_000
+
+const busyFor = (c) => (c.health?.kind === 'busy' && Date.now() - (c.touchedAt ?? Date.now()) >= BUSY_SHOWN_MS ? Date.now() - c.touchedAt : null)
+
 const runningBackground = (c) => (c.backgroundTasks?.tasks ?? []).filter((task) => task.status === 'running')
 
 const startingSession = (c) => c.source === 'board' && !['failed', 'stalled', 'stopped'].includes(c.run?.state)
@@ -2548,7 +2552,7 @@ function renderCard(c) {
   if (mrs) titleBox.append(mrs)
   const live = el('span', 'live')
   const quiet = stalledFor(c)
-  live.append(el('span', 'dot'), text(quiet !== null ? `Quiet for ${quietLabel(quiet)}` : c.active ? 'Working' : `Idle · ${relative(c.touchedAt)}`))
+  live.append(el('span', 'dot'), text(quiet !== null ? `Quiet for ${quietLabel(quiet)}` : busyFor(c) !== null ? `Busy · no result for ${quietLabel(busyFor(c))}` : c.active ? 'Working' : `Idle · ${relative(c.touchedAt)}`))
   if (quiet !== null) live.classList.add('quiet')
   const switcher = el('div', 'seg pane-switch')
   const panes = [['chat', 'Chat'], ['changes', 'Changes']]
@@ -2782,13 +2786,14 @@ function sideItem(c, selected) {
   let mono = false
   if (attention) note = attention.kind === 'question' ? (attention.text?.split('\n')[0] || 'Waiting for your answer') : `${attention.tool} may need approval`
   else if (working && c.live?.phase === 'tool') { note = `${c.live.current.name}${c.live.current.text ? ` · ${c.live.current.text}` : ''}`; mono = true }
-  else if (stalledFor(c) !== null) note = `No output for ${quietLabel(stalledFor(c))}, may be stuck`
+  else if (stalledFor(c) !== null) note = c.health ? `No output for ${quietLabel(stalledFor(c))} and nothing running under it, may be stuck` : `No output for ${quietLabel(stalledFor(c))}, may be stuck`
   else if (working) note = phaseLabel(c.live) ?? 'Working'
   else if (c.babysit) note = babysitNote(c.babysit)
   sub.append(projectChip(c), el('span', `note${mono ? ' mono' : ''}`, note))
   const level = contextLevel(c.usage?.context ?? 0)
   if (level) sub.append(el('span', `tag ctx ${level}`, compact(c.usage.context)))
   if (stalledFor(c) !== null) sub.append(el('span', 'tag stuck', `Quiet ${quietLabel(stalledFor(c))}`))
+  else if (busyFor(c) !== null) sub.append(el('span', 'tag busy', `Busy ${quietLabel(busyFor(c))}`))
   const queued = c.queue?.items.length ?? 0
   if (queued) sub.append(el('span', 'tag q', `+${queued}`))
   const sides = sideChatCount(state.sessions, c.id)

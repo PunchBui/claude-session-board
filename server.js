@@ -32,6 +32,8 @@ import { pingReviewer, pingChannel, reviewChannelFrom, resolveReviewChannel } fr
 import { resolveSpawnEnv } from './lib/env.js'
 import { createMrCache, InvalidMrUrlError, withSessions, withFocus, withPings, withPingDue, PING_AFTER_MS, recordPing, toggleFocus, autoFocusNew, isMrUrl, addLabel, closeMr, setAutoMerge, mrState, withAutoMerge, withLabel, ADDABLE_LABELS, glab, GITLAB_HOST } from './lib/mrs.js'
 import { backgroundTasks, backgroundCounts, sessionBackground, safeOutputPath } from './lib/background.js'
+import { readProcesses, sessionProcessOf } from './lib/procs.js'
+import { healthOf } from './lib/health.js'
 import { writeJsonAtomic, readJsonQuarantine, withFileLock, updateJsonFile } from './lib/atomic.js'
 import { actionFrom, isTrackedRoute, recordAction, summarizeActions, recordWhenSent, parseShown } from './lib/actions.js'
 import { installCrashGuard, describeError } from './lib/crash.js'
@@ -290,6 +292,8 @@ async function scanSession(raw) {
   return { path, info, state: await scanStore.scan(path, info.size) }
 }
 
+const processTable = memoizeFor(readProcesses, () => 'all', 5000)
+
 let babysitBySession = new Map()
 
 function sessionMrUrls(state) {
@@ -310,6 +314,17 @@ async function buildCard(raw) {
   const override = (await readOverrides())[raw.sessionId] ?? {}
   const live = scanned ? liveOf(scanned.state, { nowMs: Date.now(), mtimeMs: scanned.info.mtimeMs, running, runEndedAt: run?.endedAt ?? null, asks: running ? run.pending ?? [] : [] }) : null
   const active = Date.now() - touchedAt < ACTIVE_WINDOW_MS || Boolean(live?.working)
+  const bgSummary = scanned ? withDetached(sessionBackground(scanned.state.background, { nowMs: Date.now(), idleMs: Date.now() - scanned.info.mtimeMs }), raw.sessionId, Date.now()) : null
+  const health = live?.working
+    ? healthOf({
+        nowMs: Date.now(),
+        mtimeMs: scanned.info.mtimeMs,
+        working: true,
+        live,
+        otherBackground: (bgSummary?.tasks ?? []).some((task) => task.status === 'running' && task.kind !== 'wait'),
+        proc: sessionProcessOf(await processTable(), raw.cliSessionId),
+      })
+    : null
   return {
     ...base,
     ...shownSettings(raw, { ...scanned?.state.settings, ...override }),
@@ -322,7 +337,8 @@ async function buildCard(raw) {
     details: scanned ? { chat: (base.sideChatOf ? ownChat(scanned.state.chat, forkedAt(raw)) : scanned.state.chat).slice(-CHAT_ITEMS), toolCount: scanned.state.toolCalls, filesEdited: scanned.state.files.size } : null,
     usage: scanned ? usageOf(scanned.state) : null,
     subagents: scanned ? await subagentStore.summary(scanned.path) : null,
-    backgroundTasks: scanned ? withDetached(sessionBackground(scanned.state.background, { nowMs: Date.now(), idleMs: Date.now() - scanned.info.mtimeMs }), raw.sessionId, Date.now()) : null,
+    backgroundTasks: bgSummary,
+    health,
     babysit: babysitBySession.get(raw.sessionId) ?? null,
     mrUrls: scanned ? sessionMrUrls(scanned.state) : [],
     live,

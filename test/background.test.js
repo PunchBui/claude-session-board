@@ -293,3 +293,28 @@ test('diffDetached reports a failed job and ignores transcript tasks and unseen 
   assert.deepEqual(next.events.map((e) => [e.kind, e.message]), [['bgfailed', 'build failed']])
   assert.equal(diffDetached(new Set(), [card([job('completed', { exitCode: 0 })])]).events.length, 0)
 })
+
+test('a foreground command with a timeout over two minutes shows as a wait until its result arrives', () => {
+  const state = newScanState()
+  feed(state, use('f1', 'Bash', { command: 'sbt test', description: 'Run the full suite', timeout: 900_000 }, 0))
+  const [running] = tasks(state, 12)
+  assert.equal(running.kind, 'wait')
+  assert.equal(running.status, 'running')
+  assert.equal(running.timeoutMs, 900_000)
+  feed(state, result('f1', 'ok', {}, 13))
+  assert.equal(tasks(state, 14)[0].status, 'completed')
+})
+
+test('a foreground command at the default two minute timeout or less is not a wait', () => {
+  assert.equal(sleepWaitOf({ command: 'sbt test' }), null)
+  assert.equal(sleepWaitOf({ command: 'sbt test', timeout: 120_000 }), null)
+  assert.deepEqual(sleepWaitOf({ command: 'sleep 5 && sbt test', timeout: 600_000 }), { ms: 600_000 })
+  assert.deepEqual(sleepWaitOf({ command: 'sleep 120 && gh run view' }), { ms: 120_000 })
+})
+
+test('a long foreground command past its own timeout and grace turns unknown', () => {
+  const state = newScanState()
+  feed(state, use('f2', 'Bash', { command: 'sbt test', timeout: 600_000 }, 0))
+  assert.equal(tasks(state, 5, 5 * 60_000)[0].status, 'running')
+  assert.equal(tasks(state, 20, 13 * 60_000)[0].status, 'unknown')
+})

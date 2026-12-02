@@ -81,3 +81,14 @@ test('under 10 minutes quiet, an idle session, a question or subagents are not s
 test('a desktop session that is working quietly counts as stalled too', () => {
   assert.equal(stalledFor(card([], { live: { working: true }, touchedAt: NOW - 12 * 60_000 }), NOW), 12 * 60_000)
 })
+
+test('a session with a busy process is not stalled however long it is quiet', () => {
+  assert.equal(stalledFor(stuck({ health: { kind: 'busy', quietMs: 11 * 60_000 } }), NOW), null)
+  assert.deepEqual(quickReplies(stuck({ health: { kind: 'busy' } }), NOW), [])
+})
+
+test('a stalled health verdict is stalled even while a wait is listed as running', () => {
+  const waiting = { backgroundTasks: { tasks: [{ status: 'running', kind: 'wait' }] } }
+  assert.equal(stalledFor(stuck({ ...waiting, health: { kind: 'stalled' } }), NOW), 11 * 60_000)
+  assert.equal(stalledFor(stuck({ ...waiting, health: { kind: 'ok' } }), NOW), null)
+})

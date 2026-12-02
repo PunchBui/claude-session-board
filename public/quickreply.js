@@ -18,6 +18,7 @@ export function lastAssistantText(chat) {
 
 export function stalledFor(card, nowMs = Date.now()) {
   if (!card || card.live?.attention || card.queue?.items?.length) return null
+  if (card.health) return card.health.kind === 'stalled' ? nowMs - (card.touchedAt ?? nowMs) : null
   const working = card.run?.state === 'running' || card.live?.working
   if (!working || card.live?.subagents?.length) return null
   if ((card.backgroundTasks?.tasks ?? []).some((task) => task.status === 'running')) return null
