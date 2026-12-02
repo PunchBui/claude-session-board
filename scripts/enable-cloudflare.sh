@@ -26,7 +26,11 @@ case "$MODE" in enable|rotate|disable) ;; *) echo "Unknown option: $MODE"; exit 
 
 stop_tunnel() {
   if [ -f "$PIDFILE" ]; then
-    kill "$(cat "$PIDFILE")" 2>/dev/null || true
+    local pid
+    pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && ps -p "$pid" -o comm= 2>/dev/null | grep -q cloudflared; then
+      kill "$pid" 2>/dev/null || true
+    fi
     rm -f "$PIDFILE"
   fi
 }

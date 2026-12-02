@@ -24,6 +24,15 @@ export function removeHosts(config, pattern) {
   return hosts.length ? { ...config, hosts } : null
 }
 
+export function servesPort(status, port) {
+  const target = `127.0.0.1:${port}`
+  const web = status && typeof status === 'object' && status.Web && typeof status.Web === 'object' ? status.Web : {}
+  return Object.values(web).some(site => {
+    const handlers = site && typeof site === 'object' && site.Handlers && typeof site.Handlers === 'object' ? site.Handlers : {}
+    return Object.values(handlers).some(h => h && typeof h.Proxy === 'string' && h.Proxy.includes(target))
+  })
+}
+
 function write(file, config) {
   fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 })
   fs.chmodSync(file, 0o600)
@@ -31,15 +40,24 @@ function write(file, config) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [file, action, pattern, host, token] = process.argv.slice(2)
-  const re = new RegExp(pattern)
-  const config = readConfig(file)
-  if (action === 'add') {
-    write(file, addHost(config, re, host, token))
-  } else if (action === 'remove') {
-    const next = removeHosts(config, re)
-    if (next) write(file, next)
-    else fs.rmSync(file, { force: true })
+  if (file === '-' && action === 'serves') {
+    let input = ''
+    process.stdin.on('data', chunk => { input += chunk }).on('end', () => {
+      let status = null
+      try { status = JSON.parse(input) } catch {}
+      process.exit(servesPort(status, pattern) ? 0 : 1)
+    })
   } else {
-    process.exit(2)
+    const re = new RegExp(pattern)
+    const config = readConfig(file)
+    if (action === 'add') {
+      write(file, addHost(config, re, host, token))
+    } else if (action === 'remove') {
+      const next = removeHosts(config, re)
+      if (next) write(file, next)
+      else fs.rmSync(file, { force: true })
+    } else {
+      process.exit(2)
+    }
   }
 }

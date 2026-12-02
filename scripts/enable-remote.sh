@@ -37,7 +37,9 @@ restart_board() {
 }
 
 if [ "$MODE" = "disable" ]; then
-  "$TS" serve --https=443 off 2>/dev/null || true
+  if "$TS" serve status --json 2>/dev/null | node "$HELPER" - serves "$PORT"; then
+    "$TS" serve --https=443 off 2>/dev/null || true
+  fi
   node "$HELPER" "$CONFIG" remove "$HOST_PATTERN"
   restart_board
   echo "Remote access is off."

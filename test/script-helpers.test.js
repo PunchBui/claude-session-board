@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert'
-import { mergeEnv, toXml, escapeXml } from '../scripts/launch-agent-env.js'
-import { addHost, removeHosts } from '../scripts/remote-config.js'
+import fs from 'node:fs'
+import { mergeEnv, toXml, escapeXml, SUPPORTED } from '../scripts/launch-agent-env.js'
+import { addHost, removeHosts, servesPort } from '../scripts/remote-config.js'
 
 test('mergeEnv keeps existing keys, overlays set shell vars and always sets PATH', () => {
   const merged = mergeEnv({ JIRA_EMAIL: 'old@x', CUSTOM: '1', PATH: 'stale' }, { JIRA_EMAIL: 'new@x', GITLAB_HOST: 'g.example', UNRELATED: 'x' }, '/bin')
@@ -21,4 +22,20 @@ test('addHost and removeHosts only touch their own host family', () => {
   assert.deepStrictEqual(rotated.hosts, ['mac.tail.ts.net', 'y.trycloudflare.com'])
   assert.deepStrictEqual(removeHosts(rotated, /\.trycloudflare\.com$/).hosts, ['mac.tail.ts.net'])
   assert.strictEqual(removeHosts(start, /\.ts\.net$/), null)
+})
+
+test('servesPort matches only a serve mapping that proxies to the board port', () => {
+  const status = { Web: { 'mac.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4747' } } } } }
+  assert.strictEqual(servesPort(status, '4747'), true)
+  assert.strictEqual(servesPort(status, '5000'), false)
+  assert.strictEqual(servesPort({}, '4747'), false)
+  assert.strictEqual(servesPort(null, '4747'), false)
+})
+
+test('every variable the launch agent copies is documented in the README', () => {
+  const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  const line = readme.split('\n').find(l => l.includes('EnvironmentVariables') && l.includes('GITLAB_HOST'))
+  assert.ok(line)
+  const listed = [...line.matchAll(/`([A-Z_]+)`/g)].map(m => m[1])
+  for (const name of SUPPORTED) assert.ok(listed.includes(name), name)
 })

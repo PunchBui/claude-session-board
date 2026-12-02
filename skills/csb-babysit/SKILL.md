@@ -187,6 +187,8 @@ If the board is unreachable, fall back to `glab mr update <iid> --label "<name>"
 - `blocked_status` (blocked by another MR), `need_rebase`, `requested_changes`, or anything else unrecognised: `needs-you` with the status in the note. Never add the label to work around it.
 - A merge-result pipeline (`ref` `refs/merge-requests/<iid>/merge`) has a different SHA from the MR head by design. Treat it as current when it was created after the head commit.
 
+If the merge label cannot be added only because `detailed_merge_status` reports a check outside the pipeline as pending, wait up to 2 hours, then `needs-you`. The repository's external status check may itself be waiting for the merge label, so the note must name the pending check (for example `Waiting 2h on external check <name>; it may be waiting for the merge label`) for the user to tell a real block from a deadlock.
+
 ## 5. Wait
 
 A board-only session runs one headless turn at a time, so an in-session wakeup never fires. Never busy-poll in a foreground `sleep` either. Ask the board to send this session the next check, then end the turn:

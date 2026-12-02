@@ -19,6 +19,7 @@ export const SUPPORTED = [
   'SESSIONS_DIR',
   'PROJECTS_DIR',
   'PING_DUE_HOURS',
+  'KV_REPO_PATTERN',
 ]
 
 export function escapeXml(value) {

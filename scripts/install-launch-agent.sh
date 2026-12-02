@@ -48,6 +48,7 @@ $ENV_XML
 </dict>
 </plist>
 EOF
+chmod 600 "$PLIST"
 
 launchctl bootout "$TARGET/$LABEL" 2>/dev/null || true
 # bootout returns before launchd has finished removing the job, and bootstrapping too soon
