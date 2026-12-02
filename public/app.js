@@ -5694,27 +5694,24 @@ async function fetchBackgroundOutput(task) {
 
 const OUTPUT_RETRY_MS = 10_000
 
-const backgroundRequest = latestOnly()
-
-async function loadBackground() {
-  const isLatest = backgroundRequest()
+const loadBackground = coalesce(async () => {
   try {
     const data = await getJson('/api/background')
-    if (!isLatest()) return
     state.background.data = data
     state.background.failed = false
     state.background.at = Date.now()
+    renderTaskPanel()
     const stale = data.tasks.filter((task) => task.hasOutput && taskOpen(task) && (task.status === 'running' || !state.background.output.has(taskKey(task))))
+    if (!stale.length) return
     await Promise.all(stale.map(fetchBackgroundOutput))
-    if (!isLatest()) return
     renderTaskPanel()
   } catch {
-    if (isLatest() && !state.background.data && !state.background.failed) {
+    if (!state.background.data && !state.background.failed) {
       state.background.failed = true
       renderTaskPanel()
     }
   }
-}
+})
 
 function loadTaskData() {
   loadBackground()
