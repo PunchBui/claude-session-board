@@ -1502,15 +1502,21 @@ async function createSchedule(c, box) {
   await resync()
 }
 
+const COMMANDS_TTL_MS = 60_000
+const COMMANDS_RETRY_MS = 3_000
+
 async function loadCommands(id, query = `id=${encodeURIComponent(id)}`) {
   const known = state.commands.get(id)
-  if (known && (known.loading || Date.now() - known.at < 60_000)) return
+  if (known && (known.loading || Date.now() - known.at < COMMANDS_TTL_MS)) return
   state.commands.set(id, { items: known?.items ?? null, loading: true, at: Date.now() })
-  let items = known?.items ?? []
+  let items = known?.items ?? null
+  let at = Date.now()
   try {
     items = (await getJson(`/api/commands?${query}`)).items ?? []
-  } catch {}
-  state.commands.set(id, { items, loading: false, at: Date.now() })
+  } catch {
+    at -= COMMANDS_TTL_MS - COMMANDS_RETRY_MS
+  }
+  state.commands.set(id, { items, loading: false, at })
   if (id.startsWith('folder:')) syncScheduleSlash()
   else resyncSlash(id)
 }
@@ -1543,7 +1549,7 @@ function acceptSlash(id, box, item) {
 function syncSlash(id, dock, box) {
   dock.querySelector('.slash-menu')?.remove()
   const ui = uiOf(id)
-  if (box.value.startsWith('/') && !state.commands.has(id)) loadCommands(id)
+  if (box.value.startsWith('/') && !state.commands.get(id)?.items) loadCommands(id)
   const matches = ui.slashDismissed === box.value ? null : slashMatches(id, box.value)
   ui.slashItems = matches ?? []
   if (!matches?.length) return
@@ -4651,7 +4657,7 @@ function syncScheduleSlash() {
   const key = scheduleCommandKey()
   sched.slashItems = []
   if (!key || !f.prompt || !f.prompt.value.startsWith('/') || document.activeElement !== f.prompt) return
-  if (!state.commands.has(key)) loadCommands(key, `folder=${encodeURIComponent(f.folder.value)}`)
+  if (!state.commands.get(key)?.items) loadCommands(key, `folder=${encodeURIComponent(f.folder.value)}`)
   const matches = sched.slashDismissed === f.prompt.value ? null : slashMatches(key, f.prompt.value)
   if (!matches?.length) return
   sched.slashItems = matches
