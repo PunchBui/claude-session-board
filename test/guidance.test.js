@@ -21,3 +21,8 @@ test('the guidance asks for background tasks and points detached work at the lau
 test('board runs are told not to wait on a foreground sleep', () => {
   assert.match(boardGuidance(paths), /long sleep or a sleep-and-poll loop in a foreground Bash call/)
 })
+
+test('board runs are told to build widgets that fit the chat column', () => {
+  assert.match(boardGuidance(paths), /chat column about 700px wide/)
+  assert.match(boardGuidance(paths), /overflow-wrap:anywhere/)
+})
