@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseJob, sessionForPids, recordJob, jobStatus, inspectJob, jobTask, jobLogAllowed, jobLogReadable, jobLogRoots, MAX_JOBS, JOB_ID } from '../lib/jobs.js'
-import { parseArgs, ancestorsOf } from '../scripts/csb-job.mjs'
+import { parseArgs, ancestorsOf, launch } from '../scripts/csb-job.mjs'
 
 const body = { name: '  batch 08   dry-run ', pid: 4242, log: '/tmp/run08/dry.log', command: 'npm run migrate', ancestors: [10, 20, 'x', 0] }
 
@@ -121,4 +121,13 @@ test('a log that is a symlink out of the allowed directories is not readable', (
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('launch reports a spawn failure instead of a missing pid', async () => {
+  const log = join(mkdtempSync(join(tmpdir(), 'csb-job-')), 'out.log')
+  const failed = await launch(['true'], log, '/nonexistent/dir/for/csb-job')
+  assert.equal(failed.pid, undefined)
+  assert.match(failed.error, /ENOENT/)
+  const started = await launch(['true'], log, process.cwd())
+  assert.ok(Number.isInteger(started.pid) && started.pid > 0)
 })

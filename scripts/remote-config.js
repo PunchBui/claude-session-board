@@ -24,13 +24,27 @@ export function removeHosts(config, pattern) {
   return hosts.length ? { ...config, hosts } : null
 }
 
+function webSites(status) {
+  return status && typeof status === 'object' && status.Web && typeof status.Web === 'object' ? status.Web : {}
+}
+
+function handlersOf(site) {
+  return site && typeof site === 'object' && site.Handlers && typeof site.Handlers === 'object' ? Object.values(site.Handlers) : []
+}
+
+function proxyAuthority(proxy) {
+  return proxy.replace(/^[a-z+]+:\/\//i, '').split(/[/?#]/)[0].toLowerCase()
+}
+
 export function servesPort(status, port) {
-  const target = `127.0.0.1:${port}`
-  const web = status && typeof status === 'object' && status.Web && typeof status.Web === 'object' ? status.Web : {}
-  return Object.values(web).some(site => {
-    const handlers = site && typeof site === 'object' && site.Handlers && typeof site.Handlers === 'object' ? site.Handlers : {}
-    return Object.values(handlers).some(h => h && typeof h.Proxy === 'string' && h.Proxy.includes(target))
-  })
+  const targets = [`127.0.0.1:${port}`, `localhost:${port}`]
+  return Object.values(webSites(status)).some(site => handlersOf(site).some(h => h && typeof h.Proxy === 'string' && targets.includes(proxyAuthority(h.Proxy))))
+}
+
+export function httpsPortTaken(status, port) {
+  const taken = Object.entries(webSites(status)).filter(([key, site]) => key.endsWith(':443') && handlersOf(site).length > 0)
+  if (!taken.length) return false
+  return !servesPort({ Web: Object.fromEntries(taken) }, port)
 }
 
 function write(file, config) {
@@ -40,12 +54,12 @@ function write(file, config) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [file, action, pattern, host, token] = process.argv.slice(2)
-  if (file === '-' && action === 'serves') {
+  if (file === '-' && (action === 'serves' || action === 'taken')) {
     let input = ''
     process.stdin.on('data', chunk => { input += chunk }).on('end', () => {
       let status = null
       try { status = JSON.parse(input) } catch {}
-      process.exit(servesPort(status, pattern) ? 0 : 1)
+      process.exit((action === 'taken' ? httpsPortTaken(status, pattern) : servesPort(status, pattern)) ? 0 : 1)
     })
   } else {
     const re = new RegExp(pattern)

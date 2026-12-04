@@ -73,7 +73,7 @@ disown 2>/dev/null || true
 
 HOST=""
 for _ in $(seq 1 60); do
-  HOST="$(grep -Eo '[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
+  HOST="$(grep -Eo '[a-z0-9-]+\.trycloudflare\.com' "$LOG" | grep -v '^api\.' | head -1 || true)"
   [ -n "$HOST" ] && break
   kill -0 "$(cat "$PIDFILE")" 2>/dev/null || { echo "cloudflared stopped; see $LOG"; exit 1; }
   sleep 0.5

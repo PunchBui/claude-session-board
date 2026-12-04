@@ -64,6 +64,11 @@ fi
 umask 077
 node "$HELPER" "$CONFIG" add "$HOST_PATTERN" "$HOST" "$TOKEN"
 
+if "$TS" serve status --json 2>/dev/null | node "$HELPER" - taken "$PORT"; then
+  echo "Port 443 on this Mac's tailnet name already serves something other than the board. Run '$TS serve status' to see it, turn it off with '$TS serve --https=443 off' if you no longer need it, then rerun."
+  exit 1
+fi
+
 "$TS" serve --bg --https=443 "http://127.0.0.1:$PORT"
 restart_board
 

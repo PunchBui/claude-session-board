@@ -60,6 +60,17 @@ async function register(body) {
   }
 }
 
+export function launch(command, log, cwd) {
+  return new Promise((resolveLaunch) => {
+    const child = spawn('/bin/sh', ['-c', '"$@" >>"$0" 2>&1; echo $? >"$0.exit"', log, ...command], { detached: true, stdio: 'ignore', cwd })
+    child.once('error', (error) => resolveLaunch({ error: String(error.message ?? error) }))
+    child.once('spawn', () => {
+      child.unref()
+      resolveLaunch(child.pid ? { pid: child.pid } : { error: 'the process did not start' })
+    })
+  })
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   if (args.error) {
@@ -74,9 +85,12 @@ async function main() {
     mkdirSync(dirname(log), { recursive: true })
     const fd = openSync(log, 'a')
     closeSync(fd)
-    const child = spawn('/bin/sh', ['-c', '"$@" >>"$0" 2>&1; echo $? >"$0.exit"', log, ...args.command], { detached: true, stdio: 'ignore', cwd: args.cwd ? resolve(args.cwd) : process.cwd() })
-    child.unref()
-    pid = child.pid
+    const launched = await launch(args.command, log, args.cwd ? resolve(args.cwd) : process.cwd())
+    if (launched.error) {
+      console.error(`could not start the command: ${launched.error}`)
+      return 1
+    }
+    pid = launched.pid
   }
   const registered = await register({ name: args.name, pid, log, lstart: lstartOf(pid), command: args.command.join(' '), ancestors: ancestorsOf(process.pid, ppidOf), ...(args.session ? { sessionId: args.session } : {}) })
   console.log(`${args.adopt !== undefined ? 'tracking' : 'started'} pid ${pid}, log ${log}`)

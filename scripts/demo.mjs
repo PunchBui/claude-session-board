@@ -1,12 +1,12 @@
 import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, rmSync, writeFileSync, utimesSync, chmodSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync, utimesSync, chmodSync, existsSync, readdirSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = process.env.DEMO_DIR ?? join(tmpdir(), 'claude-session-board-demo')
-const PORT = process.env.PORT ?? '4747'
+const PORT = process.env.PORT ?? '4748'
 const SERVER = fileURLToPath(new URL('../server.js', import.meta.url))
 const MODEL = 'claude-sonnet-5-5'
 const NOW = Date.now()
@@ -62,8 +62,14 @@ const dirs = {
   work: join(ROOT, 'work'),
   commands: join(ROOT, 'home', '.claude', 'commands'),
 }
+const MARKER = join(ROOT, '.claude-session-board-demo')
+if (existsSync(ROOT) && !existsSync(MARKER) && readdirSync(ROOT).length) {
+  console.error(`${ROOT} is not empty and was not created by this demo. Choose another DEMO_DIR or empty it first.`)
+  process.exit(1)
+}
 rmSync(ROOT, { recursive: true, force: true })
 for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true })
+writeFileSync(MARKER, 'created by scripts/demo.mjs\n')
 
 const repos = {
   'web-app': [{ 'src/theme/tokens.css': ':root { --bg: #fff; }\n', 'src/settings/SettingsPage.tsx': 'export const SettingsPage = () => null\n' }, { 'src/theme/tokens.css': ':root { --bg: #fff; }\n[data-theme=dark] { --bg: #111; }\n', 'src/settings/SettingsPage.tsx': 'export const SettingsPage = () => <Toggle />\n' }, { 'src/theme/useTheme.ts': 'export const useTheme = () => {}\n' }],
@@ -229,9 +235,14 @@ setInterval(() => {
 }, 4 * SECOND)
 
 console.log(`Demo data in ${ROOT}`)
+function demoEnv() {
+  const keep = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TERM', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ']
+  return Object.fromEntries(keep.filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]))
+}
+
 const child = spawn(process.execPath, [SERVER], {
   stdio: 'inherit',
-  env: { ...process.env, PORT, SESSIONS_DIR: join(ROOT, 'sessions'), PROJECTS_DIR: dirs.projects, DATA_DIR: dirs.data, CLAUDE_BIN: stub, CLAUDE_HOME: join(ROOT, 'home') },
+  env: { ...demoEnv(), PORT, SESSIONS_DIR: join(ROOT, 'sessions'), PROJECTS_DIR: dirs.projects, DATA_DIR: dirs.data, CLAUDE_BIN: stub, CLAUDE_HOME: join(ROOT, 'home') },
 })
 const stop = () => { child.kill('SIGTERM'); process.exit(0) }
 process.on('SIGINT', stop)

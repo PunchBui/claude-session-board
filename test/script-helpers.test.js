@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert'
 import fs from 'node:fs'
 import { mergeEnv, toXml, escapeXml, SUPPORTED } from '../scripts/launch-agent-env.js'
-import { addHost, removeHosts, servesPort } from '../scripts/remote-config.js'
+import { addHost, removeHosts, servesPort, httpsPortTaken } from '../scripts/remote-config.js'
 
 test('mergeEnv keeps existing keys, overlays set shell vars and always sets PATH', () => {
   const merged = mergeEnv({ JIRA_EMAIL: 'old@x', CUSTOM: '1', PATH: 'stale' }, { JIRA_EMAIL: 'new@x', GITLAB_HOST: 'g.example', UNRELATED: 'x' }, '/bin')
@@ -30,6 +30,25 @@ test('servesPort matches only a serve mapping that proxies to the board port', (
   assert.strictEqual(servesPort(status, '5000'), false)
   assert.strictEqual(servesPort({}, '4747'), false)
   assert.strictEqual(servesPort(null, '4747'), false)
+})
+
+test('servesPort matches the port exactly on 127.0.0.1 and localhost', () => {
+  const site = proxy => ({ Web: { 'mac.ts.net:443': { Handlers: { '/': { Proxy: proxy } } } } })
+  assert.strictEqual(servesPort(site('http://localhost:4747'), '4747'), true)
+  assert.strictEqual(servesPort(site('http://127.0.0.1:4747/app'), '4747'), true)
+  assert.strictEqual(servesPort(site('http://127.0.0.1:47470'), '4747'), false)
+  assert.strictEqual(servesPort(site('http://localhost:47470'), '4747'), false)
+  assert.strictEqual(servesPort(site('http://127.0.0.1:14747'), '4747'), false)
+  assert.strictEqual(servesPort(site('http://evil.example:4747'), '4747'), false)
+})
+
+test('httpsPortTaken is true only when 443 serves something other than the board', () => {
+  const site = (key, proxy) => ({ Web: { [key]: { Handlers: { '/': { Proxy: proxy } } } } })
+  assert.strictEqual(httpsPortTaken({}, '4747'), false)
+  assert.strictEqual(httpsPortTaken(null, '4747'), false)
+  assert.strictEqual(httpsPortTaken(site('mac.ts.net:443', 'http://127.0.0.1:4747'), '4747'), false)
+  assert.strictEqual(httpsPortTaken(site('mac.ts.net:443', 'http://127.0.0.1:3000'), '4747'), true)
+  assert.strictEqual(httpsPortTaken(site('mac.ts.net:8443', 'http://127.0.0.1:3000'), '4747'), false)
 })
 
 test('every variable the launch agent copies is documented in the README', () => {

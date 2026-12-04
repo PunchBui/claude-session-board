@@ -125,12 +125,6 @@ function openOutside(url) {
   } catch {}
 }
 
-// The page's top bar doubles as the title bar: clear of the traffic lights, and draggable.
-const TITLEBAR_CSS = `
-  .topbar { padding-left: 92px !important; -webkit-app-region: drag; }
-  .topbar a, .topbar button, .topbar input, .topbar select, .topbar label, .topbar .live, .notif-panel { -webkit-app-region: no-drag; }
-`
-
 function createWindow() {
   win = new BrowserWindow({
     width: 1480,
@@ -144,7 +138,6 @@ function createWindow() {
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: false },
   })
   const contents = win.webContents
-  contents.on('did-finish-load', () => { if (isBoard(contents.getURL())) contents.insertCSS(TITLEBAR_CSS).catch(() => {}) })
   contents.setWindowOpenHandler(({ url }) => {
     if (isBoard(url)) contents.loadURL(url)
     else openOutside(url)
