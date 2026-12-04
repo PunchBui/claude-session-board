@@ -68,6 +68,10 @@ import { createImagineCache, findAsar, widgetPage } from './lib/imagine.js'
 import { runArgs } from './lib/visualize-mcp.js'
 import { guidanceArgs } from './lib/guidance.js'
 import { parseJob, sessionForPids, recordJob, inspectJob, jobTask, jobLogRoots, jobLogReadable, JOB_ID } from './lib/jobs.js'
+import { stampConsole, installExitLog, portHolders, listenFailure } from './lib/diagnostics.js'
+
+stampConsole()
+installExitLog()
 
 const PORT = Number(process.env.PORT ?? 4747)
 const HOST = '127.0.0.1'
@@ -2150,4 +2154,7 @@ createServer(async (req, res) => {
     console.error(`${req.method} ${url.pathname}: ${describeError(error)}`)
     return send(res, 500, 'internal error', 'text/plain')
   }
-}).listen(PORT, HOST, () => console.log(`Claude session board on http://localhost:${PORT}`))
+}).on('error', async (error) => {
+  console.error(listenFailure(error, PORT, await portHolders(PORT)))
+  process.exit(1)
+}).listen(PORT, HOST, () => console.log(`Claude session board on http://localhost:${PORT} (pid ${process.pid}, parent ${process.ppid})`))
