@@ -1,5 +1,6 @@
 let tip = null
 let owner = null
+let hideTimer = 0
 
 function element() {
   if (tip) return tip
@@ -7,6 +8,9 @@ function element() {
   tip.className = 'tip'
   tip.setAttribute('role', 'tooltip')
   tip.hidden = true
+  // A tip with an action button stays open while the pointer is on it (the node's blur/leave fires first).
+  tip.addEventListener('mouseenter', () => clearTimeout(hideTimer))
+  tip.addEventListener('mouseleave', () => { if (tip.classList.contains('has-action')) hideTip() })
   document.body.append(tip)
   return tip
 }
@@ -33,6 +37,7 @@ function fill(content) {
   const box = element()
   box.replaceChildren()
   box.classList.toggle('wide', Boolean(content.wide))
+  box.classList.toggle('has-action', Boolean(content.action))
   const heading = document.createElement('b')
   heading.textContent = content.heading
   const text = document.createElement('p')
@@ -49,17 +54,30 @@ function fill(content) {
     }
     box.append(list)
   }
+  if (content.action) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'tip-action'
+    button.textContent = content.action.label
+    button.addEventListener('click', content.action.run)
+    box.append(button)
+  }
 }
 
 export function attachTip(node, build) {
   const show = () => {
+    clearTimeout(hideTimer)
     const box = element()
     fill(build())
     box.hidden = false
     owner = node
     place(node)
   }
-  const hide = () => { if (owner === node) hideTip(node) }
+  const hide = () => {
+    if (owner !== node) return
+    if (tip?.classList.contains('has-action')) hideTimer = setTimeout(() => hideTip(node), 500)
+    else hideTip(node)
+  }
   node.tabIndex = 0
   node.addEventListener('mouseenter', show)
   node.addEventListener('mouseleave', hide)

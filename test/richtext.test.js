@@ -113,3 +113,12 @@ test('a directly following indented line continues the item text', () => {
   assert.equal(block.items[0].text, 'one\nmore of one')
   assert.equal(block.items.length, 2)
 })
+
+test('a mermaid fence is a code part labelled mermaid', async () => {
+  const { isMermaid } = await import('../public/mermaid.js')
+  const [part] = splitFences('```mermaid\nflowchart LR\n  A --> B\n```')
+  assert.equal(part.type, 'code')
+  assert.equal(isMermaid(part.lang), true)
+  assert.equal(isMermaid('js'), false)
+  assert.equal(isMermaid(' Mermaid '), true)
+})

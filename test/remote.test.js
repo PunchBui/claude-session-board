@@ -13,18 +13,18 @@ const fileWith = async (value) => {
 }
 
 test('no config file means remote access is off', async () => {
-  assert.deepEqual(await readRemoteConfig({ file: await fileWith(), env: {} }), { hosts: [], token: null })
+  assert.deepEqual(await readRemoteConfig({ file: await fileWith(), env: {} }), { hosts: [], token: null, tailscaleUsers: [] })
 })
 
 test('hosts and token are read from the file, normalised', async () => {
   const file = await fileWith({ hosts: ['Mac.Tail1234.ts.net.'], token: TOKEN })
-  assert.deepEqual(await readRemoteConfig({ file, env: {} }), { hosts: ['mac.tail1234.ts.net'], token: TOKEN })
+  assert.deepEqual(await readRemoteConfig({ file, env: {} }), { hosts: ['mac.tail1234.ts.net'], token: TOKEN, tailscaleUsers: [] })
 })
 
 test('environment variables override the file', async () => {
   const file = await fileWith({ hosts: ['a.ts.net'], token: TOKEN })
   const config = await readRemoteConfig({ file, env: { REMOTE_HOSTS: 'b.ts.net, c.ts.net', BOARD_TOKEN: 'b'.repeat(30) } })
-  assert.deepEqual(config, { hosts: ['b.ts.net', 'c.ts.net'], token: 'b'.repeat(30) })
+  assert.deepEqual(config, { hosts: ['b.ts.net', 'c.ts.net'], token: 'b'.repeat(30), tailscaleUsers: [] })
 })
 
 test('remote hosts without a strong token refuse to start', async () => {
@@ -134,4 +134,15 @@ test('a fetch is same-origin when the browser says so or sends no fetch metadata
   assert.equal(sameOriginFetch({ 'sec-fetch-site': 'none' }), true)
   assert.equal(sameOriginFetch({ 'sec-fetch-site': 'cross-site' }), false)
   assert.equal(sameOriginFetch({ 'sec-fetch-site': 'same-site' }), false)
+})
+
+test('tailnetTrusted only trusts a listed Tailscale login on a ts.net host', async () => {
+  const { tailnetTrusted } = await import('../lib/remote.js')
+  const users = ['me@example.com']
+  const h = { 'tailscale-user-login': 'Me@Example.com' }
+  assert.equal(tailnetTrusted(h, 'box.tail1.ts.net', users), true)
+  assert.equal(tailnetTrusted(h, 'x.trycloudflare.com', users), false)
+  assert.equal(tailnetTrusted({ 'tailscale-user-login': 'other@example.com' }, 'box.tail1.ts.net', users), false)
+  assert.equal(tailnetTrusted({}, 'box.tail1.ts.net', users), false)
+  assert.equal(tailnetTrusted(h, 'box.tail1.ts.net', []), false)
 })

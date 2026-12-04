@@ -286,6 +286,8 @@
   .tip dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); }
   .tip dt { color: var(--faint); white-space: nowrap; }
   .tip dd { margin: 0; overflow-wrap: anywhere; }
+  .tip.has-action { pointer-events: auto; }
+  .tip-action { margin-top: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--accent, #d97757); color: #0b0b0b; font: 600 13px/1 var(--sans); cursor: pointer; }
   .tip.wide { max-width: min(440px, calc(100vw - 16px)); }
   .tip.wide b { text-transform: none; }
   .tip.wide dd { white-space: pre-line; }
@@ -764,6 +766,14 @@
   .code-bar .copy { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: var(--surface); color: var(--muted); opacity: 0; transition: opacity .15s; }
   .codeblock:hover .copy, .copy:focus-visible { opacity: 1; }
   .code-bar .copy:hover { color: var(--text); border-color: var(--line); }
+  .diagram-wrap { position: relative; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 12px; }
+  .body .para + .diagram-wrap, .body .diagram-wrap + .para, .body .codeblock + .diagram-wrap, .body .diagram-wrap + .codeblock { margin-top: 10px; }
+  .diagram { overflow-x: auto; text-align: center; white-space: normal; color: var(--muted); }
+  .diagram svg { max-width: 100%; height: auto; }
+  .diagram-wrap .codeblock { border: 0; background: none; }
+  .diagram-toggle { position: absolute; top: 6px; left: 6px; z-index: 1; padding: 2px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); font: 11px/1.6 var(--mono); }
+  .diagram-toggle:hover { color: var(--text); }
+  .diagram-error { margin-top: 8px; color: var(--danger, #c0392b); font-size: 12px; }
   .msg.user .codeblock { background: color-mix(in srgb, var(--bg) 70%, transparent); }
 
   .limits { display: flex; gap: 10px; align-items: center; }

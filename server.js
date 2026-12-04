@@ -47,7 +47,7 @@ import { recordReview, withReviews } from './lib/reviewlog.js'
 import { resolveLocal, resolveWithBase, imageType, fileKind, isHtmlFile, contentDisposition, parseRange, withSizeReporter } from './lib/localfile.js'
 import { createRemoteCache, createCanonicalCache, resolveFolders, withFolders, siblingFolders, settleWithin } from './lib/mrfolder.js'
 import { originUrl } from './lib/git.js'
-import { readRemoteConfig, isAuthed, safeEqual, sessionCookie, createLoginLimiter, clientKey, isRemoteRequest, sameOriginFetch, crossOrigin, LOGIN_PAGE } from './lib/remote.js'
+import { readRemoteConfig, isAuthed, safeEqual, sessionCookie, createLoginLimiter, cleanToken, tailnetTrusted, clientKey, isRemoteRequest, sameOriginFetch, crossOrigin, LOGIN_PAGE } from './lib/remote.js'
 import { createBoardStore, boardRaw, keptBoardIds, evictionOrder } from './lib/boardsessions.js'
 import { createTitler } from './lib/autotitle.js'
 import { readJsonBody, readBytes, BodyTooLargeError, BadBodyError } from './lib/body.js'
@@ -1236,7 +1236,13 @@ async function serveStatic(res, pathname) {
   const file = join(PUBLIC_DIR, name)
   const info = await stat(file).catch(() => null)
   if (!info?.isFile()) return send(res, 404, 'not found', 'text/plain')
-  send(res, 200, await readFile(file), TYPES[extname(file)] ?? 'application/octet-stream')
+  const type = TYPES[extname(file)] ?? 'application/octet-stream'
+  if (name === 'mermaid.min.js') {
+    // 5 MB vendored bundle that only changes when it is replaced: let the browser keep it.
+    res.writeHead(200, { 'content-type': type, 'cache-control': 'public, max-age=604800' })
+    return res.end(await readFile(file))
+  }
+  send(res, 200, await readFile(file), type)
 }
 
 const IMAGE_TYPE = /^image\/(png|jpe?g|gif|webp)$/
@@ -2073,8 +2079,9 @@ async function login(req, res) {
   const who = clientKey(req.headers, req.socket, { tunnel: true })
   if (loginLimiter.blocked(who)) return json(res, 429, { error: 'Too many attempts. Try again later.' })
   const body = await readBody(req)
-  if (typeof body.token !== 'string' || !safeEqual(body.token, remote.token)) {
+  if (typeof body.token !== 'string' || !safeEqual(cleanToken(body.token), remote.token)) {
     loginLimiter.fail(who)
+    console.error(`login failed: host=${req.headers.host} origin=${req.headers.origin ?? '-'} client=${who} sent=${typeof body.token === 'string' ? cleanToken(body.token).length : typeof body.token} chars (token is ${remote.token.length}) ua=${String(req.headers['user-agent'] ?? '').slice(0, 80)}`)
     return json(res, 401, { error: 'Wrong token.' })
   }
   loginLimiter.reset(who)
@@ -2092,10 +2099,18 @@ createServer(async (req, res) => {
   } catch {
     return json(res, 400, { error: 'bad request' })
   }
+  if (viaTunnel && (url.pathname === '/api/health' || url.pathname === '/')) {
+    const began = Date.now()
+    res.on('close', () => console.error(`remote ${req.method} ${url.pathname} -> ${res.statusCode} in ${Date.now() - began}ms tsUser=${req.headers['tailscale-user-login'] ?? '-'} ua=${String(req.headers['user-agent'] ?? '').slice(0, 50)}`))
+  }
   try {
-    if (viaTunnel && !isAuthed(req.headers.cookie, remote.token) && !PUBLIC_ASSETS.has(url.pathname)) {
+    if (viaTunnel && !isAuthed(req.headers.cookie, remote.token) && !tailnetTrusted(req.headers, host, remote.tailscaleUsers) && !PUBLIC_ASSETS.has(url.pathname)) {
+      console.error(`remote denied: ${req.method} ${url.pathname} host=${host} tsUser=${req.headers['tailscale-user-login'] ?? '-'} cookie=${req.headers.cookie ? 'yes' : 'no'} ua=${String(req.headers['user-agent'] ?? '').slice(0, 60)}`)
       if (req.method === 'POST' && url.pathname === '/api/login') {
-        if (!ALLOWED_ORIGINS.has(req.headers.origin ?? '')) return send(res, 403, 'forbidden', 'text/plain')
+        if (!ALLOWED_ORIGINS.has(req.headers.origin ?? '')) {
+          console.error(`login refused: bad origin ${req.headers.origin ?? '(none)'} for host ${host}`)
+          return send(res, 403, 'forbidden', 'text/plain')
+        }
         return await login(req, res)
       }
       if (req.method === 'GET' && !url.pathname.startsWith('/api/')) return send(res, 401, LOGIN_PAGE, 'text/html; charset=utf-8')

@@ -1,6 +1,7 @@
 import { CONTEXT_CAUTION, CONTEXT_DANGER, contextLevel, diffAlerts } from './alerts.js'
 import { icon } from './icons.js'
 import { splitFences, parseBlocks, nestItems } from './richtext.js'
+import { isMermaid, cachedDiagram, renderDiagram } from './mermaid.js'
 import { newSessionIds, forgetIds } from './autofocus.js'
 import { listOps, phaseLabel } from './patch.js'
 import { warmthOf, warmthTip } from './warmth.js'
@@ -1184,7 +1185,43 @@ function linkifyPlain(parent, value) {
   })
 }
 
-function codeBlock(part) {
+function setDiagram(holder, svg) {
+  holder.innerHTML = svg
+  holder.classList.remove('loading', 'failed')
+}
+
+// A ```mermaid fence: the diagram once it renders, the plain source (with the parse error) if it does not.
+function diagramBlock(part) {
+  const plain = codeBlock(part, { plain: true })
+  const holder = el('div', 'diagram loading', 'Drawing diagram…')
+  const wrap = el('div', 'diagram-wrap')
+  const cached = cachedDiagram(part.text)
+  const showSource = el('button', 'diagram-toggle')
+  showSource.type = 'button'
+  showSource.textContent = 'Source'
+  plain.hidden = true
+  showSource.onclick = () => {
+    plain.hidden = !plain.hidden
+    holder.hidden = !plain.hidden
+    showSource.textContent = plain.hidden ? 'Source' : 'Diagram'
+  }
+  if (cached) setDiagram(holder, cached)
+  else {
+    renderDiagram(part.text).then(
+      (svg) => setDiagram(holder, svg),
+      (error) => {
+        holder.hidden = true
+        plain.hidden = false
+        showSource.hidden = true
+        plain.append(el('div', 'diagram-error', `Could not draw this diagram: ${String(error?.message ?? error).split('\n')[0]}`))
+      })
+  }
+  wrap.append(showSource, holder, plain)
+  return wrap
+}
+
+function codeBlock(part, { plain = false } = {}) {
+  if (!plain && isMermaid(part.lang)) return diagramBlock(part)
   const wrap = el('div', 'codeblock')
   const pre = document.createElement('pre')
   const code = document.createElement('code')
@@ -6202,7 +6239,16 @@ async function refreshBoard() {
   } catch {}
 }
 
-const serverStatus = { up: null, info: null, checkedAt: 0, latency: 0, downSince: 0 }
+// One missed health check is not an outage: a phone whose VPN (Tailscale) is reconnecting after the screen was
+// off, or a busy phone, can miss a single answer. The badge says Offline only after OFFLINE_AFTER_MISSES misses in
+// a row, and never in the first RESUME_GRACE_MS after the page opens or comes back on screen.
+const CHECK_TIMEOUT_MS = 4_000
+const OFFLINE_AFTER_MISSES = 2
+const RESUME_GRACE_MS = 10_000
+const serverStatus = {
+  up: null, info: null, checkedAt: 0, latency: 0, downSince: 0,
+  misses: 0, lastMiss: '', checking: false, graceUntil: Date.now() + RESUME_GRACE_MS,
+}
 
 function spanLabel(ms) {
   const seconds = Math.max(0, Math.round(ms / 1000))
@@ -6225,8 +6271,10 @@ function serverTip() {
         ['Offline for', downSince ? spanLabel(Date.now() - downSince) : 'unknown'],
         ['Last check', checked],
         ['Last known pid', info ? String(info.pid) : 'unknown'],
+        ...(serverStatus.lastMiss ? [['Last missed check', serverStatus.lastMiss]] : []),
         ['Start it', 'npm start, or ./scripts/install-launch-agent.sh'],
       ],
+      action: { label: 'Reload page', run: () => location.reload() },
     }
   }
   if (!info) return { heading: 'Checking server', text: 'Waiting for the first response.', rows: [] }
@@ -6240,33 +6288,62 @@ function serverTip() {
       ['Process', `pid ${info.pid}, ${info.memoryMb} MB`],
       ['Node', info.node],
       ['Started by', info.managed ? 'launchd (auto-restarts)' : 'manual'],
+      ...(serverStatus.lastMiss ? [['Last missed check', serverStatus.lastMiss]] : []),
     ],
   }
 }
 
+function missReason(error) {
+  if (error?.name === 'TimeoutError') return `no answer within ${CHECK_TIMEOUT_MS / 1000} s`
+  if (error?.name === 'SyntaxError') return 'unreadable answer'
+  return 'could not connect'
+}
+
 async function checkServer() {
+  if (serverStatus.checking) return
+  serverStatus.checking = true
   const began = performance.now()
   let info = null
+  let miss = ''
   try {
-    const res = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(2500) })
+    const res = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) })
     if (res.ok) info = await res.json()
-  } catch {}
-  const up = info !== null
-  const live = $('live')
+    else miss = `HTTP ${res.status}`
+  } catch (error) {
+    miss = missReason(error)
+  } finally {
+    serverStatus.checking = false
+  }
+  const now = Date.now()
   const was = serverStatus.up
-  serverStatus.up = up
-  serverStatus.checkedAt = Date.now()
-  if (up) {
+  serverStatus.checkedAt = now
+  if (info) {
     serverStatus.info = info
     serverStatus.latency = Math.round(performance.now() - began)
     serverStatus.downSince = 0
-  } else if (!serverStatus.downSince) {
-    serverStatus.downSince = Date.now()
+    serverStatus.misses = 0
+  } else {
+    serverStatus.misses += 1
+    serverStatus.lastMiss = `${miss}, ${new Date(now).toLocaleTimeString()}`
+    if (!serverStatus.downSince) serverStatus.downSince = now
   }
+  const offline = !info && serverStatus.misses >= OFFLINE_AFTER_MISSES && now >= serverStatus.graceUntil
+  if (!info && !offline) return // keep showing the last state until the misses add up to an outage
+  const up = !offline
+  serverStatus.up = up
+  const live = $('live')
   live.dataset.state = up ? 'on' : 'off'
   live.querySelector('.live-text').textContent = up ? 'Live' : 'Offline'
   if (up && was === false) refresh()
 }
+
+// Back on screen (phone unlocked, tab switched back): check at once, and give the connection a moment to return.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return
+  serverStatus.graceUntil = Date.now() + RESUME_GRACE_MS
+  serverStatus.misses = 0
+  checkServer()
+})
 
 function schedule() {
   clearInterval(state.timer)
