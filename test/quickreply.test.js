@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { quickReplies, lastAssistantText, stalledFor } from '../public/quickreply.js'
+import { quickReplies, lastAssistantText, stalledFor, chipShortcutIndex } from '../public/quickreply.js'
 
 const card = (chat, extra = {}) => ({ details: { chat, filesEdited: 0 }, run: null, active: false, live: null, queue: { items: [] }, ...extra })
 const say = (text) => ({ role: 'assistant', text })
@@ -91,4 +91,11 @@ test('a stalled health verdict is stalled even while a wait is listed as running
   const waiting = { backgroundTasks: { tasks: [{ status: 'running', kind: 'wait' }] } }
   assert.equal(stalledFor(stuck({ ...waiting, health: { kind: 'stalled' } }), NOW), 11 * 60_000)
   assert.equal(stalledFor(stuck({ ...waiting, health: { kind: 'ok' } }), NOW), null)
+})
+
+test('Alt plus a digit picks the chip at that position', () => {
+  assert.equal(chipShortcutIndex({ altKey: true, code: 'Digit2' }, 3), 1)
+  assert.equal(chipShortcutIndex({ altKey: true, code: 'Digit4' }, 3), -1)
+  assert.equal(chipShortcutIndex({ altKey: false, code: 'Digit1' }, 3), -1)
+  assert.equal(chipShortcutIndex({ altKey: true, metaKey: true, code: 'Digit1' }, 3), -1)
 })

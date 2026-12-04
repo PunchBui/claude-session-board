@@ -4,7 +4,7 @@ import { splitFences, parseBlocks, nestItems } from './richtext.js'
 import { newSessionIds, forgetIds } from './autofocus.js'
 import { listOps, phaseLabel } from './patch.js'
 import { warmthOf, warmthTip } from './warmth.js'
-import { quickReplies, stalledFor, lastAssistantText } from './quickreply.js'
+import { quickReplies, stalledFor, lastAssistantText, chipShortcutIndex } from './quickreply.js'
 import { overlapFor, commitOnlyPrompt, relativeTo } from './overlapwarn.js'
 import { workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, reviewOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, mrsPollMs, failedCiBabysitTargets, pingDueTargets } from './mrs.js'
 import { diffLoops, withoutTickFinishes, untilLabel, countdownLabel, spanLabel as shortSpan, loopTip, statusTip, byLatestEnded, diffBackground, diffDetached } from './loops.js'
@@ -1798,6 +1798,12 @@ function renderComposer(c) {
     syncSlash(c.id, dock, box)
   }
   box.onkeydown = (event) => {
+    const shortcut = chipShortcutIndex(event, dock.querySelectorAll('.quick-reply:not(:disabled)').length)
+    if (shortcut >= 0) {
+      event.preventDefault()
+      dock.querySelectorAll('.quick-reply:not(:disabled)')[shortcut].click()
+      return
+    }
     const options = ui.slashItems ?? []
     if (options.length) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -1916,9 +1922,10 @@ function renderComposer(c) {
   if (replies.length) {
     if (state.tab === 'focus' && !document.hidden) reportChips(c, replies)
     const chips = el('div', 'quick-replies')
-    for (const reply of replies) {
+    for (const [index, reply] of replies.entries()) {
       const chip = el('button', 'quick-reply', reply.label)
-      chip.title = reply.stuck ? 'Interrupt the running prompt and ask it what it is waiting on' : `Send "${reply.prompt}"`
+      const hint = index < 9 ? ` (Alt+${index + 1} in the prompt box)` : ''
+      chip.title = (reply.stuck ? 'Interrupt the running prompt and ask it what it is waiting on' : `Send "${reply.prompt}"`) + hint
       chip.onclick = () => {
         chips.querySelectorAll('button').forEach((b) => { b.disabled = true })
         if (reply.stuck) return askIfStuck(c, reply)

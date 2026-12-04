@@ -46,3 +46,10 @@ export function quickReplies(card, nowMs = Date.now()) {
   const seen = new Set()
   return replies.filter((reply) => !seen.has(reply.prompt) && seen.add(reply.prompt))
 }
+
+export function chipShortcutIndex(event, count) {
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return -1
+  const match = /^Digit([1-9])$/.exec(event.code ?? '')
+  const index = match ? Number(match[1]) - 1 : -1
+  return index >= 0 && index < count ? index : -1
+}
