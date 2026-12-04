@@ -113,6 +113,15 @@ test('the canonical cache asks once per path and turns failures into no match', 
   assert.equal(calls, 2)
 })
 
+test('the canonical cache does not remember a failed lookup', async () => {
+  let calls = 0
+  const canonical = createCanonicalCache({ read: async () => { calls += 1; if (calls === 1) throw new Error('timeout'); return 'A/B' } })
+  assert.equal(await canonical('x'), null)
+  assert.equal(await canonical('x'), 'a/b')
+  assert.equal(await canonical('x'), 'a/b')
+  assert.equal(calls, 2)
+})
+
 test('settleWithin returns the result when the task finishes in time', async () => {
   assert.equal(await settleWithin(Promise.resolve('done'), 50), 'done')
 })

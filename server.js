@@ -21,7 +21,7 @@ import { createRepoPusher } from './lib/repopush.js'
 import { createRepoPuller } from './lib/repopull.js'
 import { listCommands, probeSlashCommands } from './lib/commands.js'
 import { listSkills, aggregateSkills, skillDetail } from './lib/skills.js'
-import { pickFolder } from './lib/folder.js'
+import { pickFolder, folderAllowed } from './lib/folder.js'
 import { loopOf, loopRecords } from './lib/loops.js'
 import { resolveClaudeBin } from './lib/claudebin.js'
 import { MAX_WATCHES, parseWatchInput, parseWatchesFile, isWatchDue, watchPrompt, afterCheck, applyReport, toggled, needsNewSession, expireWatches } from './lib/watches.js'
@@ -31,17 +31,17 @@ import { handoffFile, handoffPrompt, handoffLink } from './lib/handoff.js'
 import { pingReviewer, pingChannel, reviewChannelFrom, resolveReviewChannel } from './lib/ping.js'
 import { resolveSpawnEnv } from './lib/env.js'
 import { createMrCache, InvalidMrUrlError, withSessions, withFocus, withPings, withPingDue, PING_AFTER_MS, recordPing, toggleFocus, autoFocusNew, isMrUrl, addLabel, closeMr, setAutoMerge, mrState, withAutoMerge, withLabel, ADDABLE_LABELS, glab, GITLAB_HOST } from './lib/mrs.js'
-import { backgroundTasks, backgroundCounts, sessionBackground, safeOutputPath } from './lib/background.js'
+import { backgroundTasks, backgroundCounts, sessionBackground, readableOutputPath } from './lib/background.js'
 import { readProcesses, sessionProcessOf } from './lib/procs.js'
 import { healthOf } from './lib/health.js'
 import { writeJsonAtomic, readJsonQuarantine, withFileLock, updateJsonFile } from './lib/atomic.js'
 import { actionFrom, isTrackedRoute, recordAction, summarizeActions, recordWhenSent, parseShown } from './lib/actions.js'
-import { installCrashGuard, describeError } from './lib/crash.js'
+import { installCrashGuard, describeError, singleFlight } from './lib/crash.js'
 import { readNewSessionDefaults } from './lib/defaults.js'
 import { validFolderPath } from './lib/boardsessions.js'
 import { reorderFocus } from './lib/focusorder.js'
 import { createSubagentStore, isAgentId } from './lib/subagents.js'
-import { isBabysitState, isBabysitActive, isBabysitPrompt, recordBabysit, approveReplyPlan, resumeAfterAnswer, isBabysitFinal, withoutBabysitChecks, withBabysit, babysitSessions, babysitCaller, createBabysitStore, watchBabysits } from './lib/babysit.js'
+import { isBabysitState, isBabysitActive, isBabysitPrompt, recordBabysit, approveReplyPlan, resumeAfterAnswer, isBabysitFinal, withoutBabysitChecks, withBabysit, babysitSessions, babysitCaller, createBabysitStore, watchBabysits, KICK_RETRY_MS, LOOKUP_RECHECK_MS } from './lib/babysit.js'
 import { isDeployState, recordDeploy, withDeploy } from './lib/deploycheck.js'
 import { recordReview, withReviews } from './lib/reviewlog.js'
 import { resolveLocal, resolveWithBase, imageType, fileKind, isHtmlFile, contentDisposition, parseRange, withSizeReporter } from './lib/localfile.js'
@@ -55,11 +55,11 @@ import { readSessionFiles } from './lib/sessionread.js'
 import { setBounded, memoizeFor } from './lib/cache.js'
 import { BROADCAST_LIMIT } from './public/guards.js'
 import { settleForce } from './lib/queue.js'
-import { pruneOldFiles } from './lib/prune.js'
+import { pruneOldFiles, retainKeys, dropOlderThan } from './lib/prune.js'
 import { drivesLoops, dueTicks, pendingTicks } from './lib/loopdriver.js'
 import { createRunManager, SESSION_ID, BLOCKED_MESSAGE, NO_TRANSCRIPT_MESSAGE, validPrompt, isBlocked } from './lib/runs.js'
 import { sideChatParent, isSideChat, ownsLoops, isSpawnedTask, spawnedParent, ownChat, forkedAt, firstQuestion, parseClosedFile, setClosed, countOpenSideChats, sideChatRow } from './lib/sidechats.js'
-import { jiraConfig, cleanBaseUrl, reusableToken, createJiraClient, mrUrlOf } from './lib/jira.js'
+import { jiraConfig, cleanBaseUrl, reusableToken, keptReviewStatus, createJiraClient, mrUrlOf } from './lib/jira.js'
 import { buildFlow, reviewPattern, branchKeys, parseMilestoneInput, recordMilestone, recordLink } from './lib/flow.js'
 import { createFlowSync } from './lib/flowsync.js'
 import { kvRepoPattern, buildSwitches, refreshValues, staleSwitches } from './lib/kvswitches.js'
@@ -307,7 +307,7 @@ function sessionMrUrls(state) {
 
 async function buildCard(raw) {
   const { cliSessionId, ...base } = toSummary(raw)
-  const scanned = await scanSession(raw)
+  const scanned = await scanSession(raw).catch(() => null)
   const touchedAt = Math.max(base.lastActivityAt ?? 0, scanned?.info.mtimeMs ?? 0)
   const run = manager.runFor(raw.sessionId)
   const running = run?.state === 'running'
@@ -379,8 +379,14 @@ function loopFor(raw) {
 const readJson = (file, fallback) =>
   readJsonQuarantine(file, fallback, { onCorrupt: ({ file: path, kept }) => console.error(`${path} did not parse; kept it as ${kept}`) })
 
+const readJsonAtBoot = (file, fallback) =>
+  readJson(file, fallback).catch((error) => {
+    console.error(`${file} could not be read (${describeError(error)}); starting without it`)
+    return fallback
+  })
+
 const writeJson = writeJsonAtomic
-const boardStore = createBoardStore({ file: BOARD_SESSIONS_FILE, readJson, writeJson, evictable: boardEvictable })
+const boardStore = createBoardStore({ file: BOARD_SESSIONS_FILE, readJson: readJsonAtBoot, writeJson, evictable: boardEvictable })
 
 async function boardEvictable(items) {
   const [focus, babysit, deploy, closedSideChats] = await Promise.all([readFocus(), readMrBabysit(), readMrDeploy(), readClosedSideChats()])
@@ -447,6 +453,8 @@ async function readMrPings() {
   return plainObject(await readJson(MR_PINGS_FILE, {}))
 }
 
+const pingsInFlight = new Set()
+
 const savePing = (url, who, at) => updateJson(MR_PINGS_FILE, {}, (stored) => recordPing(plainObject(stored), url, who, at))
 
 const babysitStore = createBabysitStore({ file: MR_BABYSIT_FILE, readJson, writeJson, onChange: (store) => { babysitBySession = babysitSessions(store) } })
@@ -478,18 +486,21 @@ async function persistQueues() {
 
 async function loadStores() {
   await boardStore.load()
-  babysitBySession = babysitSessions(await readMrBabysit())
-  indexJobs(plainObject(await readJson(JOBS_FILE, {})))
-  const storedQueues = await readJson(QUEUE_FILE, {})
+  babysitBySession = babysitSessions(await readMrBabysit().catch((error) => {
+    console.error(`mr babysit store could not be read (${describeError(error)}); starting without it`)
+    return {}
+  }))
+  indexJobs(plainObject(await readJsonAtBoot(JOBS_FILE, {})))
+  const storedQueues = await readJsonAtBoot(QUEUE_FILE, {})
   for (const [id, queue] of Object.entries(storedQueues)) {
     if (SESSION_ID.test(id) && Array.isArray(queue.items)) queues.set(id, { items: queue.items, paused: Boolean(queue.paused) })
   }
-  const storedSchedules = await readJson(SCHEDULE_FILE, {})
+  const storedSchedules = await readJsonAtBoot(SCHEDULE_FILE, {})
   schedules = Array.isArray(storedSchedules.items) ? storedSchedules.items : []
-  routines = parseRoutinesFile(await readJson(ROUTINE_FILE, {}))
-guards = parseGuardsFile(await readJson(GUARD_FILE, {}))
-watches = parseWatchesFile(await readJson(WATCH_FILE, {}))
-  const storedSnippets = await readJson(SNIPPET_FILE, null)
+  routines = parseRoutinesFile(await readJsonAtBoot(ROUTINE_FILE, {}))
+  guards = parseGuardsFile(await readJsonAtBoot(GUARD_FILE, {}))
+  watches = parseWatchesFile(await readJsonAtBoot(WATCH_FILE, {}))
+  const storedSnippets = await readJsonAtBoot(SNIPPET_FILE, null)
   customSnippets = Array.isArray(storedSnippets?.items) ? storedSnippets.items : null
 }
 
@@ -579,7 +590,7 @@ async function clearBabysitChecks(sessionId, url) {
   }
 }
 
-async function kickIdleBabysits() {
+const kickIdleBabysits = singleFlight(async () => {
   const kicked = await watchBabysits(babysitStore, {
     loadMerged: async () => (await mergeRequests()).merged ?? [],
     contextFor: (sid) => ({
@@ -603,7 +614,7 @@ async function kickIdleBabysits() {
     },
   })
   if (kicked) pump()
-}
+})
 
 function guardOf(id) {
   const guard = publicGuard(guards[id])
@@ -629,7 +640,7 @@ async function switchGuard(id, on) {
   return publicGuard(guards[id])
 }
 
-async function runGuards() {
+const runGuards = singleFlight(async () => {
   const ids = Object.keys(guards)
   if (!ids.length) return
   const status = await refreshGuardState()
@@ -637,7 +648,6 @@ async function runGuards() {
   let resumed = false
   const turn = [...ids].sort((a, b) => (guards[a].pausedAt ?? Infinity) - (guards[b].pausedAt ?? Infinity))
   for (const id of turn) {
-    const guard = guards[id]
     if (!(await findRaw(id))) {
       if (!boardStore.find(id) && !(await readDesktopRead()).complete) continue
       const { [id]: gone, ...rest } = guards
@@ -645,6 +655,8 @@ async function runGuards() {
       changed = true
       continue
     }
+    const guard = guards[id]
+    if (!guard?.on) continue
     const running = manager.runFor(id)?.state === 'running'
     const action = decideGuard(guard, status, running)
     if (action === 'resume' && resumed) continue
@@ -664,7 +676,7 @@ async function runGuards() {
     await persistGuards()
     pump()
   }
-}
+})
 
 // Starts one new board-only session for a routine and puts it in Focus.
 async function startRoutineSession(routine) {
@@ -769,6 +781,7 @@ async function loadFocusCards(have = new Map()) {
     have,
     cache: focusCardCache,
     versionOf: (id) => focusVersion(byId.get(id), overrides[id]),
+    onError: (error, id) => console.error(`card ${id}: ${describeError(error)}`),
     build: async (id) => ({ ...(await buildCard(byId.get(id))), run: manager.publicRun(id), queue: publicQueue(id), schedules: schedulesFor(id), limitGuard: guardOf(id) }),
   })
   return { ids: shown, cards, same }
@@ -877,7 +890,7 @@ async function flowPage({ force = false } = {}) {
   const flow = buildFlow({ jira: data.jira, mrs: data.mrs ?? [], events, deploys, sessions, milestones, links, slackChannels, me: data.me, review: reviewPattern(saved?.reviewStatus) })
   return {
     configured: config.ready,
-    jira: config.ready ? { baseUrl: config.baseUrl, email: config.email, jql: config.jql, fromEnv: Boolean(process.env.JIRA_API_TOKEN) } : null,
+    jira: config.ready ? { baseUrl: config.baseUrl, email: config.email, jql: config.jql, reviewStatus: saved?.reviewStatus ?? '', fromEnv: Boolean(process.env.JIRA_API_TOKEN) } : null,
     gitlab: Boolean(GITLAB_HOST),
     fetchedAt: data.fetchedAt || null,
     error: data.error ?? null,
@@ -1094,13 +1107,11 @@ async function backgroundHistory() {
   return { tasks, indexed: { done: indexStatus.done, total: indexStatus.total, running: indexStatus.running } }
 }
 
-async function detachedOutput(sessionId, taskId) {
-  const job = (jobsBySession.get(sessionId) ?? []).find((item) => item.id === taskId)
-  if (!job || !jobLogReadable(job.log, JOB_LOG_ROOTS)) return { available: false }
+async function tailOf(file) {
   try {
-    const info = await stat(job.log)
+    const info = await stat(file)
     const start = Math.max(0, info.size - OUTPUT_TAIL_BYTES)
-    const handle = await open(job.log, 'r')
+    const handle = await open(file, 'r')
     try {
       const buffer = Buffer.alloc(info.size - start)
       await handle.read(buffer, 0, buffer.length, start)
@@ -1113,26 +1124,19 @@ async function detachedOutput(sessionId, taskId) {
   }
 }
 
+async function detachedOutput(sessionId, taskId) {
+  const job = (jobsBySession.get(sessionId) ?? []).find((item) => item.id === taskId)
+  if (!job || !jobLogReadable(job.log, JOB_LOG_ROOTS)) return { available: false }
+  return tailOf(job.log)
+}
+
 async function backgroundOutput(sessionId, taskId) {
   if (JOB_ID.test(taskId)) return detachedOutput(sessionId, taskId)
   const raw = await findRaw(sessionId)
   const path = raw ? transcriptPaths.get(raw.cliSessionId) : null
   const task = path ? scanStore.states.get(path)?.background.tasks.get(taskId) : null
-  if (!task?.outputFile || !safeOutputPath(task.outputFile)) return { available: false }
-  try {
-    const info = await stat(task.outputFile)
-    const start = Math.max(0, info.size - OUTPUT_TAIL_BYTES)
-    const handle = await open(task.outputFile, 'r')
-    try {
-      const buffer = Buffer.alloc(info.size - start)
-      await handle.read(buffer, 0, buffer.length, start)
-      return { available: true, size: info.size, truncated: start > 0, text: buffer.toString('utf8'), modifiedAt: info.mtimeMs }
-    } finally {
-      await handle.close()
-    }
-  } catch {
-    return { available: false }
-  }
+  if (!task?.outputFile || !readableOutputPath(task.outputFile)) return { available: false }
+  return tailOf(task.outputFile)
 }
 
 async function warmIndex() {
@@ -1202,7 +1206,7 @@ async function currentOverlaps() {
 async function changesFor(id) {
   const raw = (await readRawSessions()).find((session) => session.sessionId === id)
   if (!raw) return null
-  const scanned = await scanSession(raw)
+  const scanned = await scanSession(raw).catch(() => null)
   const cwd = raw.cwd ?? raw.originCwd ?? null
   const relative = (path) => (cwd && path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path)
   const state = scanned?.state
@@ -1277,6 +1281,11 @@ async function pruneUploads() {
     const info = await stat(path).catch(() => null)
     if (info && Date.now() - info.mtimeMs > UPLOAD_TTL_MS) await rm(path, { recursive: true, force: true })
   }
+}
+
+async function knownFolders() {
+  const sessions = (await readRawSessions()).flatMap((raw) => [raw.cwd, raw.originCwd])
+  return [...new Set([...sessions, ...routines.map((routine) => routine.folder)].filter(Boolean))]
 }
 
 const commandCache = new Map()
@@ -1490,7 +1499,7 @@ const postRoutes = {
     const email = typeof body.email === 'string' ? body.email.trim().slice(0, 200) : ''
     const token = reusableToken(body, saved, baseUrl)
     const jql = typeof body.jql === 'string' ? body.jql.trim().slice(0, 2000) : saved?.jql ?? ''
-    const reviewStatus = typeof body.reviewStatus === 'string' ? body.reviewStatus.trim().slice(0, 200) : saved?.reviewStatus ?? ''
+    const reviewStatus = keptReviewStatus(body, saved)
     if (!baseUrl || !email || !token) return json(res, 400, { error: 'Fill in the Jira site, your email and an API token.' })
     const config = jiraConfig({}, { baseUrl, email, token, jql })
     let me
@@ -1522,6 +1531,8 @@ const postRoutes = {
     const data = await mergeRequests()
     const mr = data.authored.find((item) => item.url === body.url)
     if (!mr || !mr.reviewers.includes(body.reviewer)) return json(res, 404, { error: 'reviewer not found on this merge request' })
+    if (pingsInFlight.has(body.url)) return json(res, 409, { error: 'A ping for this merge request is already being sent.' })
+    pingsInFlight.add(body.url)
     try {
       const { name } = await pingReviewer({ mr, username: body.reviewer, bin: CLAUDE_BIN, env: spawnEnv })
       const pingedAt = Date.now()
@@ -1529,6 +1540,8 @@ const postRoutes = {
       return json(res, 200, { ok: true, name, pingedAt })
     } catch (error) {
       return json(res, 502, { error: String(error.message ?? error) })
+    } finally {
+      pingsInFlight.delete(body.url)
     }
   },
   async '/api/mrs/ping-channel'(body, res) {
@@ -1538,6 +1551,8 @@ const postRoutes = {
     const data = await mergeRequests()
     const mr = data.authored.find((item) => item.url === body.url)
     if (!mr) return json(res, 404, { error: 'merge request not found' })
+    if (pingsInFlight.has(body.url)) return json(res, 409, { error: 'A ping for this merge request is already being sent.' })
+    pingsInFlight.add(body.url)
     try {
       const { channel } = await pingChannel({ mr, channel: reviewChannel, bin: CLAUDE_BIN, env: spawnEnv })
       const pingedAt = Date.now()
@@ -1546,6 +1561,8 @@ const postRoutes = {
     } catch (error) {
       console.error(`ask team failed for ${body.url}: ${error.message ?? error}`)
       return json(res, 502, { error: String(error.message ?? error) })
+    } finally {
+      pingsInFlight.delete(body.url)
     }
   },
   async '/api/mrs/review-channel'(body, res) {
@@ -1961,7 +1978,12 @@ const getRoutes = {
   async '/api/commands'(url, res, req) {
     if (crossOrigin(req.headers, ALLOWED_ORIGINS)) return send(res, 403, 'forbidden', 'text/plain')
     const folder = url.searchParams.get('folder')
-    if (folder) return validFolderPath(folder) ? json(res, 200, { items: await commandsFor(folder) }) : json(res, 400, { error: 'bad folder' })
+    if (folder) {
+      if (!validFolderPath(folder)) return json(res, 400, { error: 'bad folder' })
+      const browser = Boolean(req.headers.origin || req.headers['sec-fetch-site'])
+      if (!folderAllowed(folder, { browser, known: await knownFolders() })) return json(res, 403, { error: 'unknown folder' })
+      return json(res, 200, { items: await commandsFor(folder) })
+    }
     const raw = await findRaw(url.searchParams.get('id'))
     if (!raw) return json(res, 404, { error: 'session not found' })
     return json(res, 200, { items: await commandsFor(raw.cwd ?? raw.originCwd ?? null) })
@@ -2018,8 +2040,28 @@ const pullRepo = createRepoPuller({ cwd: REPO_DIR })
 installCrashGuard()
 await loadStores()
 await manager.adoptSavedRuns().catch((error) => console.error(`adopting runs: ${describeError(error)}`))
-pruneUploads()
-pruneRunLogs().catch((error) => console.error(`pruning run logs: ${describeError(error)}`))
+const PRUNE_FILES_EVERY_MS = 6 * 3_600_000
+const PRUNE_MAPS_EVERY_MS = 10 * 60_000
+const pruneStaleFiles = singleFlight(async () => {
+  await pruneUploads().catch((error) => console.error(`pruning uploads: ${describeError(error)}`))
+  await pruneRunLogs().catch((error) => console.error(`pruning run logs: ${describeError(error)}`))
+})
+const pruneStaleMaps = singleFlight(async () => {
+  const now = Date.now()
+  dropOlderThan(babysitKicked, KICK_RETRY_MS, now)
+  dropOlderThan(babysitLookedUp, LOOKUP_RECHECK_MS, now)
+  retainKeys(finishedJobs, new Set([...jobsBySession.values()].flat().map((job) => job.id)))
+  const { raws, complete } = await readDesktopRead()
+  if (!complete) return
+  const entries = [...raws, ...boardStore.all()]
+  const sessionIds = new Set(entries.map((entry) => entry.sessionId))
+  retainKeys(knownTitles, sessionIds)
+  retainKeys(lastSummaries, sessionIds)
+  retainKeys(transcriptPaths, new Set(entries.map((entry) => entry.cliSessionId).filter(Boolean)))
+})
+pruneStaleFiles()
+setInterval(pruneStaleFiles, PRUNE_FILES_EVERY_MS).unref()
+setInterval(() => pruneStaleMaps().catch((error) => console.error(`pruning caches: ${describeError(error)}`)), PRUNE_MAPS_EVERY_MS).unref()
 setInterval(tick, 2000)
 warmIndex()
 setInterval(warmIndex, 60_000)

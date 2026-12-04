@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { writeJsonAtomic, readJsonQuarantine, withFileLock, updateJsonFile } from '../lib/atomic.js'
@@ -140,4 +140,20 @@ test('a failing update leaves the file alone and does not block the next one', a
   await assert.rejects(updateJsonFile(file, {}, () => { throw new Error('nope') }), /nope/)
   await updateJsonFile(file, {}, (stored) => ({ n: stored.n + 1 }))
   assert.deepEqual(await readJsonQuarantine(file, null), { n: 2 })
+})
+
+test('a read error other than a missing file rejects instead of returning the fallback', async (t) => {
+  const dir = scratch(t)
+  const file = join(dir, 'focus.json')
+  mkdirSync(file)
+  await assert.rejects(readJsonQuarantine(file, { ids: [] }), (error) => error.code === 'EISDIR')
+})
+
+test('updateJsonFile writes nothing when the current file cannot be read', async (t) => {
+  const dir = scratch(t)
+  const file = join(dir, 'focus.json')
+  mkdirSync(file)
+  let wrote = false
+  await assert.rejects(updateJsonFile(file, { ids: [] }, (stored) => ({ ids: [...stored.ids, 'a'] }), { read: readJsonQuarantine, write: async () => { wrote = true } }))
+  assert.equal(wrote, false)
 })

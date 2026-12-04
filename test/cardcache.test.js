@@ -53,3 +53,29 @@ test('a cached card is reused for the same version without rebuilding', async ()
   await focusDelta(['a'], options)
   assert.equal(builds, 1)
 })
+
+test('a card that fails to build is skipped and reported while the others still load', async () => {
+  const errors = []
+  const result = await focusDelta(['a', 'b', 'c'], {
+    have: new Map(),
+    cache: createCardCache(),
+    versionOf: async (id) => `v-${id}`,
+    build: async (id) => {
+      if (id === 'b') throw new Error('transcript unreadable')
+      return { id }
+    },
+    onError: (error, id) => errors.push([id, error.message]),
+  })
+  assert.deepEqual(result.cards.map((card) => card.id), ['a', 'c'])
+  assert.deepEqual(errors, [['b', 'transcript unreadable']])
+})
+
+test('a failing version lookup is isolated the same way', async () => {
+  const result = await focusDelta(['a', 'b'], {
+    have: new Map(),
+    cache: createCardCache(),
+    versionOf: async (id) => { if (id === 'a') throw new Error('stat'); return 'v' },
+    build: async (id) => ({ id }),
+  })
+  assert.deepEqual(result.cards.map((card) => card.id), ['b'])
+})

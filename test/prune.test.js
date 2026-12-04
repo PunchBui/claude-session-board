@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, utimes, readdir, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pruneOldFiles, RUN_LOG_TTL_MS } from '../lib/prune.js'
+import { pruneOldFiles, retainKeys, dropOlderThan, RUN_LOG_TTL_MS } from '../lib/prune.js'
 
 const DAY = 86_400_000
 
@@ -31,4 +31,16 @@ test('run logs and transcripts older than the limit are removed and everything e
 
 test('a missing folder prunes nothing', async () => {
   assert.deepEqual(await pruneOldFiles(join(tmpdir(), 'board-no-such-dir-xyz')), [])
+})
+
+test('retainKeys drops every entry whose key is no longer wanted', () => {
+  const map = new Map([['a', 1], ['b', 2], ['c', 3]])
+  assert.equal(retainKeys(map, new Set(['a', 'c', 'z'])), 1)
+  assert.deepEqual([...map.keys()], ['a', 'c'])
+})
+
+test('dropOlderThan drops only timestamps past the age and keeps the boundary', () => {
+  const map = new Map([['old', 100], ['edge', 500], ['new', 900]])
+  assert.equal(dropOlderThan(map, 500, 1000), 1)
+  assert.deepEqual([...map.keys()], ['edge', 'new'])
 })

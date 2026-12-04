@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { kvRepoPattern, isValuePath, fileValue, kvFromDiff, envOf, valueView, valueHash, needsValue, staleSwitches, loadValue, refreshValues, buildSwitches, switchId, VALUE_TTL_MS } from '../lib/kvswitches.js'
+import { kvRepoPattern, isValuePath, fileValue, kvFromDiff, envOf, valueView, valueHash, needsValue, staleSwitches, loadValue, refreshValues, buildSwitches, switchId, VALUE_TTL_MS, ERROR_RETRY_MS } from '../lib/kvswitches.js'
 import { needsScan, scanMrs, SCAN_VERSION } from '../lib/experiments.js'
 
 const PROD = 'ops/consul-kv/consul-kv-prod'
@@ -186,4 +186,12 @@ test('a failed refresh keeps showing the last known value and marks it stale', a
   assert.equal(item.view.label, 'On')
   const [fresh] = buildSwitches({ mrs: [mr], scans, values: good })
   assert.equal(fresh.current.stale, false)
+})
+
+test('a failed lookup is retried after the short error window, not the full value window', () => {
+  const now = 10 * VALUE_TTL_MS
+  assert.equal(needsValue({ error: 'timeout', at: now - 1000 }, now), false)
+  assert.equal(needsValue({ error: 'timeout', at: now - ERROR_RETRY_MS - 1 }, now), true)
+  assert.equal(needsValue({ value: 'x', exists: true, at: now - ERROR_RETRY_MS - 1 }, now), false)
+  assert.equal(needsValue({ error: 'timeout', at: now - 1000 }, now, 500), true)
 })

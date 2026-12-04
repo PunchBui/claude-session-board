@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { pickFolder } from '../lib/folder.js'
+import { pickFolder, folderAllowed } from '../lib/folder.js'
 
 const darwin = (run) => pickFolder({ platform: 'darwin', run })
 
@@ -24,4 +24,18 @@ test('other failures are thrown', async () => {
 
 test('non-mac platforms report unsupported', async () => {
   assert.deepEqual(await pickFolder({ platform: 'linux' }), { unsupported: true })
+})
+
+test('a browser request may ask for any folder', () => {
+  assert.equal(folderAllowed('/Users/me/anything', { browser: true, known: [] }), true)
+})
+
+test('a request with no browser headers is limited to folders the board already knows', () => {
+  const known = ['/Users/me/repos/app', '/Users/me/repos/other/']
+  assert.equal(folderAllowed('/Users/me/repos/app', { browser: false, known }), true)
+  assert.equal(folderAllowed('/Users/me/repos/app/', { browser: false, known }), true)
+  assert.equal(folderAllowed('/Users/me/repos/other', { browser: false, known }), true)
+  assert.equal(folderAllowed('/etc', { browser: false, known }), false)
+  assert.equal(folderAllowed('/Users/me/repos/app/../../.ssh', { browser: false, known }), false)
+  assert.equal(folderAllowed('/Users/me', { browser: false, known: [] }), false)
 })

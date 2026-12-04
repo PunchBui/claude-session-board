@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { reusableToken, cleanBaseUrl, jiraConfig, authHeader, normalizeIssue, mrUrlOf, syncJira, createJiraClient, DEFAULT_JQL } from '../lib/jira.js'
+import { keptReviewStatus, reusableToken, cleanBaseUrl, jiraConfig, authHeader, normalizeIssue, mrUrlOf, syncJira, createJiraClient, DEFAULT_JQL } from '../lib/jira.js'
 
 const BASE = 'https://example.atlassian.net'
 const categories = new Map([['1', 'new'], ['3', 'indeterminate'], ['4', 'indeterminate'], ['5', 'done']])
@@ -144,4 +144,14 @@ test('a saved token is only reused for the Jira site it was saved for', () => {
   assert.equal(reusableToken({ token: ' typed ' }, saved, 'https://attacker.example'), 'typed')
   assert.equal(reusableToken({}, null, base), '')
   assert.equal(reusableToken({}, saved, ''), '')
+})
+
+test('a posted review status wins and an empty or missing one keeps the saved value', () => {
+  const saved = { reviewStatus: 'Code Review' }
+  assert.equal(keptReviewStatus({ reviewStatus: '  In QA ' }, saved), 'In QA')
+  assert.equal(keptReviewStatus({ reviewStatus: '' }, saved), 'Code Review')
+  assert.equal(keptReviewStatus({ reviewStatus: '   ' }, saved), 'Code Review')
+  assert.equal(keptReviewStatus({}, saved), 'Code Review')
+  assert.equal(keptReviewStatus({}, null), '')
+  assert.equal(keptReviewStatus({ reviewStatus: 5 }, { reviewStatus: 7 }), '')
 })

@@ -58,6 +58,7 @@ function harness(t, { timeoutMs = 5000, sessions = [{ sessionId: SID, cliSession
   h.persisted = 0
   const manager = createRunManager({
     spawn(bin, args, options) {
+      if (h.spawnThrows) throw new Error('ENOSPC: no space left on device')
       const child = new FakeChild(h.spawnError ? undefined : nextPid++)
       Object.assign(child, { bin, args, options, input: options.input })
       h.spawned.push(child)
@@ -918,4 +919,45 @@ test('without an override the run keeps the board default mode', async (t) => {
   const h = harness(t)
   assert.equal((await start(h)).status, 202)
   assert.equal(h.spawned[0].args[h.spawned[0].args.indexOf('--permission-mode') + 1], 'bypassPermissions')
+})
+
+test('pump puts the prompt back at the head, pauses the queue and fails the run when spawn throws', async (t) => {
+  const h = harness(t)
+  const queue = h.queue(SID, 'first prompt', 'second prompt')
+  h.spawnThrows = true
+  await h.manager.pump()
+  assert.deepEqual(queue.items.map((item) => item.prompt), ['first prompt', 'second prompt'])
+  assert.equal(queue.paused, true)
+  const run = h.manager.runFor(SID)
+  assert.equal(run.state, 'failed')
+  assert.match(run.error, /ENOSPC/)
+  assert.equal(run.prompt, 'first prompt')
+  assert.match(h.logs[0], /^pump local_aaaa-1111: .*ENOSPC/s)
+  assert.ok(h.persisted >= 2)
+  h.spawnThrows = false
+  queue.paused = false
+  await h.manager.pump()
+  assert.equal(h.spawned.at(-1).input, 'first prompt')
+})
+
+test('pump reports a missing folder instead of a missing claude binary and keeps the prompt', async (t) => {
+  const h = harness(t)
+  h.raws[0].cwd = join(h.dir, 'renamed-away')
+  const queue = h.queue(SID, 'first prompt')
+  await h.manager.pump()
+  assert.equal(h.spawned.length, 0)
+  assert.equal(queue.items.length, 1)
+  assert.equal(queue.paused, true)
+  assert.match(h.manager.runFor(SID).error, /folder .* no longer exists/)
+  assert.doesNotMatch(h.manager.runFor(SID).error, /CLAUDE_BIN/)
+})
+
+test('a prompt for a session whose folder is gone is refused with a folder message and spawns nothing', async (t) => {
+  const h = harness(t)
+  h.raws[0].cwd = join(h.dir, 'renamed-away')
+  const result = await start(h)
+  assert.equal(result.status, 409)
+  assert.match(result.body.error, /no longer exists/)
+  assert.equal(h.spawned.length, 0)
+  assert.equal(h.manager.runFor(SID), undefined)
 })

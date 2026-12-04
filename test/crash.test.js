@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { describeError, installCrashGuard, eachIsolated, logged } from '../lib/crash.js'
+import { describeError, installCrashGuard, eachIsolated, logged, singleFlight } from '../lib/crash.js'
 
 test('an error is described by its stack and anything else by its text', () => {
   assert.match(describeError(new Error('boom')), /boom/)
@@ -70,4 +70,23 @@ test('a logged function returns its value, and swallows and logs a failure', asy
   assert.equal(await bad(), undefined)
   assert.equal(lines.length, 1)
   assert.match(lines[0], /^bad: .*nope/s)
+})
+
+test('singleFlight skips a call made while the previous one is still running and frees itself after a failure', async () => {
+  let release
+  let calls = 0
+  const gate = new Promise((resolve) => { release = resolve })
+  const task = singleFlight(async (fail) => {
+    calls += 1
+    await gate
+    if (fail) throw new Error('boom')
+    return 'done'
+  })
+  const first = task(true)
+  assert.equal(await task(false), undefined)
+  assert.equal(calls, 1)
+  release()
+  await assert.rejects(first, /boom/)
+  assert.equal(await task(false), 'done')
+  assert.equal(calls, 2)
 })

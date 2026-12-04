@@ -426,7 +426,7 @@ test('an approval that cannot be queued puts the reply plan back', async () => {
   const waiting = planEntry()
   const { store, saved } = memoryStore({ [PLAN_URL]: waiting })
   const result = await approveReplyPlan(store, PLAN_URL, { exists: async () => true, enqueue: async () => false })
-  assert.equal(result.status, 429)
+  assert.equal(result.status, 409)
   assert.deepEqual(saved()[PLAN_URL], waiting)
 })
 

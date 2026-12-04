@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { newScanState, absorbLine } from '../lib/scan.js'
-import { backgroundTasks, backgroundCounts, sessionBackground, safeOutputPath, sleepWaitOf } from '../lib/background.js'
+import { backgroundTasks, backgroundCounts, sessionBackground, safeOutputPath, readableOutputPath, sleepWaitOf } from '../lib/background.js'
 import { diffBackground, diffDetached } from '../public/loops.js'
 
 const T0 = Date.parse('2026-10-30T03:00:00.000Z')
@@ -317,4 +317,13 @@ test('a long foreground command past its own timeout and grace turns unknown', (
   feed(state, use('f2', 'Bash', { command: 'sbt test', timeout: 600_000 }, 0))
   assert.equal(tasks(state, 5, 5 * 60_000)[0].status, 'running')
   assert.equal(tasks(state, 20, 13 * 60_000)[0].status, 'unknown')
+})
+
+test('a task output path is readable only when its real path is still a task output file', () => {
+  const good = '/private/tmp/claude-502/x/tasks/bg1.output'
+  assert.equal(readableOutputPath(good, { real: (path) => path }), true)
+  assert.equal(readableOutputPath(good, { real: () => '/etc/passwd' }), false)
+  assert.equal(readableOutputPath(good, { real: () => '/Users/me/.ssh/bg1.output' }), false)
+  assert.equal(readableOutputPath(good, { real: () => { throw new Error('ENOENT') } }), false)
+  assert.equal(readableOutputPath('/etc/passwd', { real: (path) => path }), false)
 })
