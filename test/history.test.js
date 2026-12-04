@@ -39,11 +39,6 @@ test('events for other sessions are untouched and ordered newest first', () => {
   assert.deepEqual(list.map((e) => [e.id, e.message]), [['local_1', 'one again'], ['local_2', 'two']])
 })
 
-test('several events for one session in the same batch collapse to the last', () => {
-  const list = addEvents([], [event({ kind: 'finished', message: 'x' }), event({ kind: 'context', message: 'Context passed 100k' })], 1000)
-  assert.deepEqual(list.map((e) => e.kind), ['context'])
-})
-
 test('marks one or all entries read', () => {
   const list = addEvents([], [event({ id: 'local_1', message: 'a' }), event({ id: 'local_2', message: 'b' })], 1000)
   const one = markRead(list, list[0].uid)
@@ -62,4 +57,15 @@ test('marks only the given session read', () => {
   const list = addEvents([], [event({ message: 'a' }), event({ id: 'local_2', message: 'b' }), event({ message: 'c' })], 1000)
   const next = markSessionRead(list, 'local_1')
   assert.deepEqual(next.filter((e) => !e.read).map((e) => e.id), ['local_2'])
+})
+
+test('events of one session in the same batch are all kept', () => {
+  const batch = addEvents([], [event({ kind: 'failed', message: 'Failed' }), event({ kind: 'paused', message: 'Paused' })], 1000)
+  assert.deepEqual(batch.map((e) => e.kind), ['paused', 'failed'])
+})
+
+test('a new batch still replaces older entries of the same session', () => {
+  const older = addEvents([], [event({ message: 'a' })], 1000)
+  const next = addEvents(older, [event({ kind: 'failed', message: 'b' }), event({ kind: 'paused', message: 'c' })], 60_000)
+  assert.deepEqual(next.map((e) => e.message), ['c', 'b'])
 })

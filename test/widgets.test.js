@@ -83,3 +83,24 @@ test('widget keys and prompt text are stable', () => {
   assert.notEqual(widgetKey('<svg/>'), widgetKey('<svg />'))
   assert.equal(promptText({ content: [{ type: 'text', text: 'a' }, { type: 'image' }, { type: 'text', text: 'b' }] }), 'a\nb')
 })
+
+test('fileFrom survives a malformed percent escape and bad base64', () => {
+  assert.equal(fileFrom({ uri: 'file:///x/100%.txt', text: 'hi' }).name, '100%.txt')
+  assert.equal(fileFrom({ uri: 'file:///x/a.bin', blob: '%%%not-base64%%%' }), null)
+})
+
+test('a download that throws is answered with an error instead of rejecting', async () => {
+  const posted = []
+  const handle = createWidgetHost({
+    widget: () => ({ title: 't', code: 'c' }),
+    post: (frame, message) => posted.push(message),
+    context: () => ({}),
+    resize: () => {},
+    sendPrompt: async () => true,
+    openLink: () => {},
+    download: () => { throw new Error('boom') },
+  })
+  await handle({}, { jsonrpc: '2.0', id: 9, method: 'ui/download-file', params: { contents: [] } })
+  assert.equal(posted[0].id, 9)
+  assert.equal(posted[0].error.message, 'boom')
+})

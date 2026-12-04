@@ -153,7 +153,7 @@ export function createFlowView(root, { openSession, postJson, reload }) {
     const token = h('input', { class: 'field', name: 'token', type: 'password', placeholder: jira ? 'Leave empty to keep the saved token' : 'Jira API token', required: !jira })
     const jql = h('textarea', { class: 'field', name: 'jql', rows: 2, placeholder: 'assignee = currentUser() AND (statusCategory != Done OR resolved >= -180d) ORDER BY updated DESC' })
     jql.value = jira && jira.jql && !jira.jql.startsWith('assignee = currentUser() AND (statusCategory != Done OR resolved >= -180d)') ? jira.jql : ''
-    const review = h('input', { class: 'field', name: 'reviewStatus', placeholder: 'review|merge' })
+    const review = h('input', { class: 'field', name: 'reviewStatus', placeholder: 'review|merge', value: jira?.reviewStatus ?? '' })
     const note = h('div', { class: 'fl-form-note', role: 'status' }, ui.message ?? '')
     form.append(
       h('h3', {}, jira ? 'Jira settings' : 'Connect Jira'),

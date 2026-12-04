@@ -104,9 +104,11 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
     return h('div', { class: 'stat-cards' }, card('needs', 'need you'), card('running', 'running'), card('code', 'in code, not running yet'), card('cleaned', 'cleaned up'))
   }
 
+  const pillsFor = (counts) => h('div', { class: 'pills' }, FILTERS.map((filter) => h('button', { type: 'button', class: 'pill', 'aria-pressed': String(ui.filter === filter.id), onclick: () => set({ filter: filter.id }) }, `${filter.label} ${counts[filter.id]}`)))
+
   function tools(counts) {
     const input = h('input', { class: 'field', type: 'search', placeholder: 'Filter by key, constant, repository or MR', value: ui.query, autocomplete: 'off', oninput: (event) => { ui.query = event.target.value; renderRows(); renderSwitchRows() } })
-    const pills = h('div', { class: 'pills' }, FILTERS.map((filter) => h('button', { type: 'button', class: 'pill', 'aria-pressed': String(ui.filter === filter.id), onclick: () => set({ filter: filter.id }) }, `${filter.label} ${counts[filter.id]}`)))
+    const pills = nodes.pills = pillsFor(counts)
     const keyInput = h('input', { class: 'field exp-track-key', placeholder: 'ABC-123', 'aria-label': 'Experiment key to track', autocomplete: 'off', spellcheck: 'false' })
     const form = h('form', { class: 'exp-track', onsubmit: (event) => {
       event.preventDefault()
@@ -181,6 +183,7 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
     return h('div', { class: 'exp-detail-box' }, list, mrRow('Added in', item.created), mrRow('Removed in', item.removed))
   }
 
+  let nodes = {}
   let body = null
   let empty = null
   let switchBody = null
@@ -280,11 +283,15 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
     body = h('tbody')
     empty = h('div', { class: 'empty', hidden: true }, data.items.length ? 'Nothing matches.' : data.scan?.running || data.mrsLoading ? 'Reading your merge requests…' : 'No experiment or kill switch keys found in your merge requests yet.')
     const message = ui.message ? h('div', { class: `exp-message ${ui.message.tone}` }, ui.message.text, h('button', { type: 'button', class: 'icon-only', 'aria-label': 'Dismiss', onclick: () => set({ message: null }) }, '×')) : null
+    nodes = {}
+    nodes.head = head()
+    nodes.status = statusLine()
+    nodes.cards = cards(counts)
     root.replaceChildren(...[
-      head(),
-      statusLine(),
+      nodes.head,
+      nodes.status,
       message,
-      cards(counts),
+      nodes.cards,
       tools(counts),
       h('div', { class: 'sheet' }, h('div', { class: 'scroll-x' }, h('table', { class: 'exp-table' },
         h('thead', {}, h('tr', {}, ['Key', 'Next step', 'Stage', platformTitle(data.items), 'Added in', 'Removed in', 'Checked', ''].map((label) => h('th', {}, label)))),
@@ -297,14 +304,22 @@ export function createExperimentsView(root, { postJson, openSession, reload }) {
     renderSwitchRows()
   }
 
+  function refreshAroundInput() {
+    const counts = filterCounts(data.items, ui.kind)
+    const fresh = { head: head(), status: statusLine(), cards: cards(counts), pills: pillsFor(counts) }
+    for (const [name, node] of Object.entries(fresh)) {
+      if (nodes[name]?.isConnected) nodes[name].replaceWith(node)
+      nodes[name] = node
+    }
+    renderRows()
+    renderSwitchRows()
+  }
+
   return {
     update(next) {
       data = next
-      if (!root.contains(document.activeElement) || document.activeElement?.tagName !== 'INPUT') render()
-      else {
-        renderRows()
-        renderSwitchRows()
-      }
+      if (!root.contains(document.activeElement) || document.activeElement?.tagName !== 'INPUT' || !body?.isConnected) render()
+      else refreshAroundInput()
     },
     busy: () => ui.busy.size > 0,
     actedSince: (at) => actedAt >= at,

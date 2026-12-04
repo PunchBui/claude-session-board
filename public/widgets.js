@@ -29,8 +29,8 @@ export const safeLink = (url) => (typeof url === 'string' && LINK.test(url.trim(
 
 export function createWidgetHost(env) {
   const result = (frame, id, value) => env.post(frame, { jsonrpc: '2.0', id, result: value })
-  const failure = (frame, id, message) => env.post(frame, { jsonrpc: '2.0', id, error: { code: -32601, message } })
-  return async function handle(frame, message) {
+  const failure = (frame, id, message, code = -32601) => env.post(frame, { jsonrpc: '2.0', id, error: { code, message } })
+  async function dispatch(frame, message) {
     if (!message || typeof message !== 'object') return
     if (message.type === 'anthropic:copy-image' || message.type === 'anthropic:copy-text') {
       return env.post(frame, { type: `${message.type}-result`, requestId: message.requestId, ok: false })
@@ -72,18 +72,31 @@ export function createWidgetHost(env) {
         if (id !== undefined) return failure(frame, id, `Not supported: ${method}`)
     }
   }
+  return async function handle(frame, message) {
+    try {
+      return await dispatch(frame, message)
+    } catch (error) {
+      if (message?.id !== undefined) return failure(frame, message.id, error?.message || 'Request failed', -32603)
+    }
+  }
 }
 
 export function fileFrom(content) {
   const resource = content?.resource ?? content
   if (!resource) return null
-  const name = decodeURIComponent(String(resource.uri ?? '').split('/').pop() || 'download')
+  const last = String(resource.uri ?? '').split('/').pop() || 'download'
+  let name = last
+  try { name = decodeURIComponent(last) } catch {}
   const type = resource.mimeType || 'application/octet-stream'
   if (typeof resource.blob === 'string') {
-    const raw = atob(resource.blob)
-    const bytes = new Uint8Array(raw.length)
-    for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i)
-    return { name, blob: new Blob([bytes], { type }) }
+    try {
+      const raw = atob(resource.blob)
+      const bytes = new Uint8Array(raw.length)
+      for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i)
+      return { name, blob: new Blob([bytes], { type }) }
+    } catch {
+      return null
+    }
   }
   if (typeof resource.text === 'string') return { name, blob: new Blob([resource.text], { type }) }
   return null
@@ -91,6 +104,7 @@ export function fileFrom(content) {
 
 const widgets = new WeakMap()
 const heights = new Map()
+const MAX_REMEMBERED_HEIGHTS = 200
 const darkQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null
 const isDark = () => Boolean(darkQuery?.matches)
 const liveFrames = () => [...document.querySelectorAll('iframe.widget-frame')]
@@ -142,7 +156,9 @@ export function installWidgetHost({ sendPrompt, mobile = () => false }) {
     post: (frame, message) => frame.contentWindow?.postMessage(message, '*'),
     context: (frame) => hostContext({ dark: isDark(), mobile: mobile(), width: frame.clientWidth, locale: navigator.language }),
     resize(frame, height) {
+      heights.delete(frame.dataset.key)
       heights.set(frame.dataset.key, height)
+      if (heights.size > MAX_REMEMBERED_HEIGHTS) heights.delete(heights.keys().next().value)
       frame.style.height = `${height}px`
     },
     sendPrompt,

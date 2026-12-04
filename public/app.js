@@ -73,7 +73,7 @@ const state = {
   usage: { days: 30, metric: 'output', data: null, at: 0 },
   skills: { data: null, scope: 'all', temp: null, days: 30, sort: 'uses', query: '', at: 0, open: new Set(), details: new Map() },
   schedule: { data: null, at: 0, built: false },
-  watches: { data: null, at: 0, built: false, kinds: new Map() },
+  watches: { data: null, at: 0, built: false },
   overlaps: { items: [], at: 0 },
   loops: { data: null, at: 0, failed: false },
   timeline: { at: 0 },
@@ -1914,7 +1914,7 @@ function renderComposer(c) {
   if (warning) dock.append(warning)
   const replies = quickReplies(c)
   if (replies.length) {
-    if (state.tab === 'focus') reportChips(c, replies)
+    if (state.tab === 'focus' && !document.hidden) reportChips(c, replies)
     const chips = el('div', 'quick-replies')
     for (const reply of replies) {
       const chip = el('button', 'quick-reply', reply.label)
@@ -2915,7 +2915,7 @@ function renderOthers(list) {
     const sub = el('div', 'item-sub')
     sub.append(projectChip(s))
     item.append(top, sub)
-    const open = async () => { await setFocus(s.id, true); goToCard(s.id) }
+    const open = async () => { if (await setFocus(s.id, true)) goToCard(s.id) }
     item.onclick = open
     item.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open() } }
     list.append(item)
@@ -3896,16 +3896,34 @@ function setMrBabysit(url, babysit) {
   updateMrRow(url)
 }
 
-async function startBabysit(mr, button) {
-  if (button.disabled) return
+const mrStarting = new Set()
+
+function restoreStarting(button, kind, mr) {
+  if (!mrStarting.has(`${kind}:${mr.url}`)) return
   button.disabled = true
   button.textContent = 'Starting…'
+}
+
+async function guardMrStart(kind, mr, button, run) {
+  const key = `${kind}:${mr.url}`
+  if (button.disabled || mrStarting.has(key)) return
+  mrStarting.add(key)
+  button.disabled = true
+  button.textContent = 'Starting…'
+  try { await run() } finally {
+    mrStarting.delete(key)
+    if (!button.isConnected) updateMrRow(mr.url)
+  }
+}
+
+const startBabysit = (mr, button) => guardMrStart('babysit', mr, button, async () => {
   const result = await startMrSession(mr, `/csb-babysit ${mr.url}`)
   showFixOutcome(button, startOutcome(result))
   if (!result.ok) return
   const saved = await postJson('/api/mrs/babysit', { url: mr.url, state: 'starting', sessionId: result.data.id })
   if (saved.ok) setMrBabysit(mr.url, saved.data.babysit)
-}
+  else failToast('babysit-save', 'Babysit started but not saved', saved)
+})
 
 function setMrReview(url, review) {
   const patch = (list) => list.map((item) => (item.url === url ? { ...item, review } : item))
@@ -3916,16 +3934,14 @@ function setMrReview(url, review) {
 
 const REVIEW_SESSION_OPTIONS = { model: 'opus', effort: 'high' }
 
-async function startReview(mr, button) {
-  if (button.disabled) return
-  button.disabled = true
-  button.textContent = 'Starting…'
+const startReview = (mr, button) => guardMrStart('review', mr, button, async () => {
   const result = await startMrSession(mr, `/csb-review ${mr.url}`, REVIEW_SESSION_OPTIONS)
   showFixOutcome(button, startOutcome(result))
   if (!result.ok) return
   const saved = await postJson('/api/mrs/review', { url: mr.url, sessionId: result.data.id })
   if (saved.ok) setMrReview(mr.url, saved.data.review)
-}
+  else failToast('review-save', 'Review started but not saved', saved)
+})
 
 function mrReviewButton(mr) {
   const box = el('span', 'mr-review-box')
@@ -3936,6 +3952,7 @@ function mrReviewButton(mr) {
   }
   const button = el('button', 'btn mr-review', mr.review ? 'Review again' : 'Review')
   button.title = `Start a new session in ${folderName(mr)} that reads this merge request and reports what it finds. It posts nothing to GitLab.`
+  restoreStarting(button, 'review', mr)
   button.onclick = (event) => { event.stopPropagation(); startReview(mr, button) }
   box.append(button)
   return box
@@ -4002,6 +4019,7 @@ function mrBabysit(mr) {
   if (babysitOffered(mr)) {
     const button = el('button', 'btn mr-babysit-start', mr.babysit ? 'Babysit again' : 'Babysit')
     button.title = `Start a new session in ${folderName(mr)} to watch the pipeline, fix failures, mark the MR ready for review and ready to merge, and tell you when it needs you`
+    restoreStarting(button, 'babysit', mr)
     button.onclick = () => startBabysit(mr, button)
     box.append(button)
   }
@@ -4015,16 +4033,14 @@ function setMrDeploy(url, deploy) {
   updateMrRow(url)
 }
 
-async function startDeployCheck(mr, button) {
-  if (button.disabled) return
-  button.disabled = true
-  button.textContent = 'Starting…'
+const startDeployCheck = (mr, button) => guardMrStart('deploy', mr, button, async () => {
   const result = await startMrSession(mr, `/csb-check-deploy ${mr.url}`, { focus: false })
   showFixOutcome(button, startOutcome(result))
   if (!result.ok) return
   const saved = await postJson('/api/mrs/deploy', { url: mr.url, state: 'checking', sessionId: result.data.id })
   if (saved.ok) setMrDeploy(mr.url, saved.data.deploy)
-}
+  else failToast('deploy-save', 'Deploy check started but not saved', saved)
+})
 
 function mrDeploy(mr) {
   const box = el('div', 'mr-deploy')
@@ -4051,6 +4067,7 @@ function mrDeploy(mr) {
   if (deployOffered(mr)) {
     const button = el('button', 'btn mr-fix', mr.deploy ? 'Check again' : 'Check deploy')
     button.title = `Start a new session in ${folderName(mr)} to ${mr.deploy ? 'check the deployment again' : 'check the deployment of this merged MR'}`
+    restoreStarting(button, 'deploy', mr)
     button.onclick = () => startDeployCheck(mr, button)
     box.append(button)
   }
@@ -4200,7 +4217,7 @@ function mrReviewers(mr) {
 const mrSessionsOpen = new Set()
 
 async function openInFocus(id) {
-  if (!state.focusIds.includes(id)) await setFocus(id, true)
+  if (!state.focusIds.includes(id) && !(await setFocus(id, true))) return
   goToCard(id)
 }
 
@@ -4408,13 +4425,21 @@ async function babysitAllFailed() {
   if (!window.confirm(`Start a babysit session for ${targets.length} merge request${targets.length === 1 ? '' : 's'} with failed CI?\n\n${targets.map((mr) => mr.ref).join('\n')}`)) return
   const button = $('mrs-babysit-failed')
   button.disabled = true
+  let skipped = 0
   for (const mr of targets) {
     button.textContent = `Starting ${targets.indexOf(mr) + 1}/${targets.length}…`
-    const result = await startMrSession(mr, `/csb-babysit ${mr.url}`)
-    if (!result.ok) continue
-    const saved = await postJson('/api/mrs/babysit', { url: mr.url, state: 'starting', sessionId: result.data.id })
-    if (saved.ok) setMrBabysit(mr.url, saved.data.babysit)
+    const key = `babysit:${mr.url}`
+    if (mrStarting.has(key)) { skipped += 1; continue }
+    mrStarting.add(key)
+    try {
+      const result = await startMrSession(mr, `/csb-babysit ${mr.url}`)
+      if (!result.ok) { skipped += 1; continue }
+      const saved = await postJson('/api/mrs/babysit', { url: mr.url, state: 'starting', sessionId: result.data.id })
+      if (saved.ok) setMrBabysit(mr.url, saved.data.babysit)
+      else skipped += 1
+    } finally { mrStarting.delete(key) }
   }
+  if (skipped) toast({ id: 'babysit-all', title: 'Babysit failed CI', kind: 'failed', message: `${skipped} of ${targets.length} merge request${targets.length === 1 ? '' : 's'} could not be started or saved.` })
   renderMrsBulk()
 }
 
@@ -4424,13 +4449,15 @@ async function pingAllDue() {
   if (!window.confirm(`Send ${targets.length} Slack review ping${targets.length === 1 ? '' : 's'}?\n\n${targets.map(({ mr, reviewer }) => `${reviewer}: ${mr.ref}`).join('\n')}`)) return
   const button = $('mrs-ping-due')
   button.disabled = true
+  let skipped = 0
   for (const { mr, reviewer } of targets) {
     button.textContent = `Pinging ${targets.findIndex((t) => t.mr === mr && t.reviewer === reviewer) + 1}/${targets.length}…`
     const { ok, data } = await postJson('/api/mrs/ping', { url: mr.url, reviewer })
-    if (!ok) continue
+    if (!ok) { skipped += 1; continue }
     const mark = (list) => list.map((item) => (item.url === mr.url ? { ...item, pinged: { ...item.pinged, [reviewer]: data.pingedAt }, pingDue: { ...item.pingDue, reviewers: item.pingDue.reviewers.filter((name) => name !== reviewer) } } : item))
     state.mrs.data = { ...state.mrs.data, authored: mark(state.mrs.data.authored), reviewing: mark(state.mrs.data.reviewing) }
   }
+  if (skipped) toast({ id: 'ping-all', title: 'Review pings', kind: 'failed', message: `${skipped} of ${targets.length} ping${targets.length === 1 ? '' : 's'} could not be sent.` })
   renderMrsPage()
   renderMrsBulk()
 }
@@ -4898,15 +4925,19 @@ async function loadGuardList() {
 
 const watchesRequest = latestOnly()
 
+function announceFinishedWatches(watches) {
+  const before = new Map((state.watches.data ?? []).map((w) => [w.wid, w.state]))
+  for (const w of watches) {
+    if (w.state === 'done' && before.has(w.wid) && before.get(w.wid) !== 'done') toast({ id: w.sessionId ?? w.wid, title: 'Watch finished', kind: 'finished', message: `${w.name}${w.lastNote ? `: ${w.lastNote}` : ''}` })
+  }
+}
+
 async function loadWatches() {
   const isLatest = watchesRequest()
   try {
     const { watches } = await getJson('/api/watches')
     if (!isLatest()) return
-    const before = new Map((state.watches.data ?? []).map((w) => [w.wid, w.state]))
-    for (const w of watches) {
-      if (w.state === 'done' && before.has(w.wid) && before.get(w.wid) !== 'done') toast({ id: w.sessionId ?? w.wid, title: 'Watch finished', kind: 'finished', message: `${w.name}${w.lastNote ? `: ${w.lastNote}` : ''}` })
-    }
+    announceFinishedWatches(watches)
     state.watches.data = watches
     state.watches.at = Date.now()
     if (state.tab === 'schedule') renderWatches()
@@ -4917,6 +4948,7 @@ async function watchAction(path, body) {
   const { ok, data } = await postJson(path, body)
   if (data.watches) {
     watchesRequest()
+    announceFinishedWatches(data.watches)
     state.watches.data = data.watches
   }
   if (!ok) toast({ id: 'watch-error', title: 'Watch', kind: 'failed', message: data.error ?? 'Something went wrong.' })
@@ -4962,8 +4994,18 @@ function renderWatches() {
   }
 }
 
-async function scheduleAction(path, body) {
-  const { ok, data } = await postJson(path, body)
+const scheduleInFlight = new Set()
+
+async function scheduleAction(path, body, button) {
+  const key = `${path}:${body.rid}`
+  if (scheduleInFlight.has(key)) return
+  scheduleInFlight.add(key)
+  if (button) button.disabled = true
+  scheduleRequest()
+  let result
+  try { result = await postJson(path, body) } finally { scheduleInFlight.delete(key) }
+  scheduleRequest()
+  const { ok, data } = result
   if (data.routines) {
     state.schedule.data = { routines: data.routines }
     timeline.update({ routines: data.routines })
@@ -5080,9 +5122,9 @@ function renderSchedulePage() {
     const actions = el('div', 'rt-actions')
     const run = el('button', 'btn', 'Run now')
     run.title = 'Start a session with this prompt right now'
-    run.onclick = () => scheduleAction('/api/routines/run', { rid: r.rid })
+    run.onclick = () => scheduleAction('/api/routines/run', { rid: r.rid }, run)
     const toggle = el('button', 'btn', r.enabled ? 'Pause' : 'Resume')
-    toggle.onclick = () => scheduleAction('/api/routines/toggle', { rid: r.rid, enabled: !r.enabled })
+    toggle.onclick = () => scheduleAction('/api/routines/toggle', { rid: r.rid, enabled: !r.enabled }, toggle)
     if (!r.enabled && r.repeat === 'none' && r.runs) toggle.disabled = true
     const edit = el('button', 'btn', 'Edit')
     edit.onclick = () => startEdit(r)
@@ -5090,7 +5132,7 @@ function renderSchedulePage() {
     clone.title = 'Copy these settings into a new schedule'
     clone.onclick = () => startClone(r)
     const del = el('button', 'btn', 'Delete')
-    del.onclick = () => scheduleAction('/api/routines/remove', { rid: r.rid }).then(() => { if (sched.editing === r.rid) endEdit() })
+    del.onclick = () => scheduleAction('/api/routines/remove', { rid: r.rid }, del).then(() => { if (sched.editing === r.rid) endEdit() })
     actions.append(run, toggle, edit, clone, del)
     item.append(main, actions)
     list.append(item)
@@ -5236,7 +5278,7 @@ function taskDetail(task) {
   if (task.hasOutput) {
     const out = state.background.output.get(key)
     const failedAt = state.background.outputFailedAt.get(key)
-    if (!out && !state.background.loading.has(key) && (!failedAt || Date.now() - failedAt > OUTPUT_RETRY_MS)) {
+    if ((!out || !out.available) && !state.background.loading.has(key) && (!failedAt || Date.now() - failedAt > OUTPUT_RETRY_MS)) {
       state.background.loading.add(key)
       fetchBackgroundOutput(task).then(() => { state.background.loading.delete(key); renderTaskPanel(state.panelSelected) })
     }
@@ -5711,14 +5753,25 @@ const taskOpen = (task) => (task.status === 'running' ? !state.panel.closed.has(
 async function fetchBackgroundOutput(task) {
   const key = taskKey(task)
   try {
-    state.background.output.set(key, await getJson(`/api/background/output?session=${encodeURIComponent(task.sessionId)}&task=${encodeURIComponent(task.id)}`))
-    state.background.outputFailedAt.delete(key)
+    const out = await getJson(`/api/background/output?session=${encodeURIComponent(task.sessionId)}&task=${encodeURIComponent(task.id)}`)
+    state.background.output.set(key, out)
+    if (!out.available) state.background.outputFailedAt.set(key, Date.now())
+    else state.background.outputFailedAt.delete(key)
   } catch {
     state.background.outputFailedAt.set(key, Date.now())
   }
 }
 
 const OUTPUT_RETRY_MS = 10_000
+
+function outputNeedsFetch(task) {
+  const key = taskKey(task)
+  const out = state.background.output.get(key)
+  if (!out) return true
+  if (task.status === 'running') return true
+  if (out.available) return false
+  return Date.now() - (state.background.outputFailedAt.get(key) ?? 0) > OUTPUT_RETRY_MS
+}
 
 const loadBackground = coalesce(async () => {
   try {
@@ -5727,7 +5780,7 @@ const loadBackground = coalesce(async () => {
     state.background.failed = false
     state.background.at = Date.now()
     renderTaskPanel()
-    const stale = data.tasks.filter((task) => task.hasOutput && taskOpen(task) && (task.status === 'running' || !state.background.output.has(taskKey(task))))
+    const stale = data.tasks.filter((task) => task.hasOutput && taskOpen(task) && outputNeedsFetch(task))
     if (!stale.length) return
     await Promise.all(stale.map(fetchBackgroundOutput))
     renderTaskPanel()
@@ -5759,10 +5812,14 @@ async function loadUsage() {
   } catch {}
 }
 
+const flowRequest = latestOnly()
+
 async function loadFlow() {
   clearTimeout(state.flow.timer)
+  const isLatest = flowRequest()
   try {
     const data = await getJson('/api/flow')
+    if (!isLatest()) return
     state.flow.at = Date.now()
     flowView.update(data)
     if (data.refreshing) state.flow.timer = setTimeout(() => { if (state.tab === 'flow') loadFlow() }, 4000)
@@ -5958,7 +6015,7 @@ function renderSkillsPage() {
       if (open.has(skill.key)) open.delete(skill.key)
       else {
         open.add(skill.key)
-        if (skill.scope !== 'missing' && !state.skills.details.has(skill.key)) fetchSkillDetail(skill.key)
+        if (skill.scope !== 'missing' && (!state.skills.details.has(skill.key) || state.skills.details.get(skill.key).error)) fetchSkillDetail(skill.key)
       }
       renderSkillsPage()
     }
