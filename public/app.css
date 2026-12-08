@@ -270,6 +270,15 @@
   .composer-settings .setting-select:hover, .composer-settings .guard-toggle:hover { color: var(--text); }
   .composer-settings .guard-toggle.on { color: var(--accent); }
   .composer-settings .guard-toggle.held { color: var(--caution); }
+  .composer-settings .ctx-ring { display: inline-flex; align-items: center; gap: 4px; cursor: default; font-variant-numeric: tabular-nums; }
+  .composer-settings .ctx-ring:hover { color: var(--text); }
+  .ctx-ring svg { transform: rotate(-90deg); flex: none; }
+  .ctx-ring circle { fill: none; stroke-width: 2.5; stroke-linecap: round; }
+  .ctx-ring .track { stroke: var(--line); }
+  .ctx-ring .fill { stroke: var(--accent); }
+  .ctx-ring.caution .fill { stroke: var(--caution); }
+  .ctx-ring.danger .fill { stroke: var(--danger); }
+  .ctx-ring.danger .ctx-ring-pct { color: var(--danger); }
   .rt-guard { color: var(--accent); }
   .mr-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .mr-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 12px; text-decoration: none; }

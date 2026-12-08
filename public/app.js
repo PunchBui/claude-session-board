@@ -11,6 +11,7 @@ import { workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, visibleMrs, te
 import { diffLoops, withoutTickFinishes, untilLabel, countdownLabel, spanLabel as shortSpan, loopTip, statusTip, byLatestEnded, diffBackground, diffDetached } from './loops.js'
 import { SCOPE_FILTERS, SKILL_SORTS, dailyUses, dayKeys, scopeLabel, skillCounts, skillTemperature, skillTip, summarize, usesInRange, visibleSkills } from './skills.js'
 import { attachTip, hideTip } from './tip.js'
+import { contextRing, contextRingTip } from './contextring.js'
 import { DraftStore } from './drafts.js'
 import { splitAttachments, visibleText, DEFAULT_ATTACH_TEXT } from './attachments.js'
 import { PATH_PATTERN, BARE_DOC_PATTERN, isBareDoc, isPath, isImagePath, isHtmlPath, isPdfPath, isRelativeHtml, stripLocation, fileUrl } from './filepaths.js'
@@ -1976,6 +1977,7 @@ function renderComposer(c) {
   }
   const settings = el('div', 'composer-settings')
   settings.append(settingSelect(c, 'model'), settingSelect(c, 'effort'), settingSelect(c, 'permissionMode'), guardToggle(c))
+  if (c.usage) settings.append(contextRingBadge(c))
   dock.append(composer, settings, note)
   syncSlash(c.id, dock, box)
   requestAnimationFrame(() => autosize(box))
@@ -3274,6 +3276,30 @@ function guardToggle(c) {
     if (result.ok) resync()
   }
   return button
+}
+
+function contextRingBadge(c) {
+  const ring = contextRing(c.usage, c.model)
+  const badge = el('span', `dotted ctx-ring ${ring.level}`)
+  const svgNs = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(svgNs, 'svg')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('aria-hidden', 'true')
+  const circumference = 2 * Math.PI * 6
+  for (const [cls, length] of [['track', circumference], ['fill', (circumference * ring.percent) / 100]]) {
+    const circle = document.createElementNS(svgNs, 'circle')
+    circle.setAttribute('class', cls)
+    circle.setAttribute('cx', '8')
+    circle.setAttribute('cy', '8')
+    circle.setAttribute('r', '6')
+    circle.setAttribute('stroke-dasharray', `${length} ${circumference}`)
+    svg.append(circle)
+  }
+  badge.append(svg, el('span', 'ctx-ring-pct', `${ring.percent}%`))
+  badge.setAttribute('aria-label', `Context ${ring.percent}% used`)
+  return attachTip(badge, () => contextRingTip(c.usage, c.model))
 }
 
 function buildDraft() {
