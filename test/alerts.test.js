@@ -40,10 +40,14 @@ test('a stalled board run alerts once and does not also claim the session finish
   assert.equal(diffAlerts(second.next, [card({ active: false, run: { state: 'stalled' }, queue: { paused: true } })]).events.length, 0)
 })
 
-test('context level thresholds', () => {
-  assert.equal(contextLevel(99999), null)
-  assert.equal(contextLevel(100000), 'caution')
-  assert.equal(contextLevel(200000), 'danger')
+test('context level thresholds scale with the window of the model', () => {
+  assert.equal(contextLevel({ context: 99999 }), null)
+  assert.equal(contextLevel({ context: 100000 }), 'caution')
+  assert.equal(contextLevel({ context: 160000 }), 'danger')
+  assert.equal(contextLevel({ context: 200000 }, 'claude-sonnet-5-5'), null)
+  assert.equal(contextLevel({ context: 500000 }, 'claude-sonnet-5-5'), 'caution')
+  assert.equal(contextLevel({ context: 800000 }, 'claude-opus-5-5'), 'danger')
+  assert.equal(contextLevel(undefined), null)
 })
 
 test('crossing a context threshold does not raise an alert', () => {

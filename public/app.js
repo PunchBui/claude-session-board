@@ -1,4 +1,4 @@
-import { CONTEXT_CAUTION, CONTEXT_DANGER, contextLevel, diffAlerts } from './alerts.js'
+import { contextLevel, diffAlerts } from './alerts.js'
 import { icon } from './icons.js'
 import { splitFences, parseBlocks, nestItems } from './richtext.js'
 import { isMermaid, cachedDiagram, renderDiagram } from './mermaid.js'
@@ -2201,7 +2201,7 @@ function handoffButton(c) {
 
 function renderUsage(c) {
   if (!c.usage) return null
-  const level = contextLevel(c.usage.context)
+  const level = contextLevel(c.usage, c.model)
   const row = el('div', 'usage')
   const stat = (label, value, className) => {
     const s = el('span', `stat${className ? ` ${className}` : ''}`)
@@ -2216,7 +2216,8 @@ function renderUsage(c) {
   stat('cache write', c.usage.cacheWrite)
   row.append(el('span', 'stat', `${c.usage.responses} responses`))
   if (level) {
-    const limit = level === 'danger' ? CONTEXT_DANGER : CONTEXT_CAUTION
+    const ring = contextRing(c.usage, c.model)
+    const limit = level === 'danger' ? ring.danger : ring.caution
     const verb = level === 'danger' ? 'compact or start a new session' : 'consider compacting'
     if (level === 'danger') row.prepend(handoffButton(c))
     row.prepend(el('span', `context-alert ${level}`, `Over ${compact(limit)} · ${verb}`))
@@ -2590,7 +2591,7 @@ function renderCard(c) {
   const card = el('article', `card temp-${heat.tier}${heat.group === 'cool' ? ' cool' : ''}${c.active ? ' active' : ''}`)
   card.dataset.id = c.id
   card.style.setProperty('--project', projectColor(c.project))
-  const level = contextLevel(c.usage?.context ?? 0)
+  const level = contextLevel(c.usage, c.model)
   if (level) card.classList.add(`ctx-${level}`)
 
   const head = el('div', 'card-head')
@@ -2846,7 +2847,7 @@ function sideItem(c, selected) {
   else if (working) note = phaseLabel(c.live) ?? 'Working'
   else if (c.babysit) note = babysitNote(c.babysit)
   sub.append(projectChip(c), el('span', `note${mono ? ' mono' : ''}`, note))
-  const level = contextLevel(c.usage?.context ?? 0)
+  const level = contextLevel(c.usage, c.model)
   if (level) sub.append(el('span', `tag ctx ${level}`, compact(c.usage.context)))
   if (stalledFor(c) !== null) sub.append(el('span', 'tag stuck', `Quiet ${quietLabel(stalledFor(c))}`))
   else if (busyFor(c) !== null) sub.append(el('span', 'tag busy', `Busy ${quietLabel(busyFor(c))}`))
@@ -2872,7 +2873,7 @@ function sideItem(c, selected) {
   if (working && c.usage) {
     const bar = el('div', 'item-bar')
     const fill = el('i', level ? 'warn' : undefined)
-    fill.style.width = `${Math.min(100, Math.round((c.usage.context / CONTEXT_DANGER) * 100))}%`
+    fill.style.width = `${Math.min(100, Math.round((c.usage.context / contextRing(c.usage, c.model).danger) * 100))}%`
     bar.append(fill)
     item.append(bar)
   }
@@ -2987,7 +2988,7 @@ function renderMobileHeader(current) {
   more.hidden = !(isMobile() && state.tab === 'focus' && !state.draft && current)
   if (!more.hidden) {
     // The session's ⋯ lives in the header on phones; a dot on it keeps the context warning visible.
-    const level = contextLevel(current.usage?.context ?? 0)
+    const level = contextLevel(current.usage, current.model)
     more.dataset.id = current.id
     more.dataset.ctx = level ?? ''
     more.title = level ? 'Session actions · context is getting full' : 'Session actions'

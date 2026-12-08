@@ -1,8 +1,8 @@
-export const CONTEXT_CAUTION = 100_000
-export const CONTEXT_DANGER = 200_000
+import { contextRing } from './contextring.js'
 
-export function contextLevel(n) {
-  return n >= CONTEXT_DANGER ? 'danger' : n >= CONTEXT_CAUTION ? 'caution' : null
+export function contextLevel(usage, model) {
+  const { level } = contextRing(usage, model)
+  return level === 'ok' ? null : level
 }
 
 export function snapshot(card) {
