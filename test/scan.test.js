@@ -262,3 +262,27 @@ test('a scan queued behind a failed scan of the same file still runs', async () 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('live: a finished reply is idle while the run waits on background work', () => {
+  const now = Date.now()
+  const state = newScanState()
+  absorbLine(state, user('run the suite'))
+  absorbLine(state, line({ type: 'assistant', timestamp: '2026-10-27T08:00:01.000Z', message: { id: 'r1', model: 'm', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'bg', name: 'Bash', input: { command: 'npm test', run_in_background: true } }] } }))
+  absorbLine(state, user([{ type: 'tool_result', tool_use_id: 'bg', content: 'Command running in background with ID: bg1' }]))
+  absorbLine(state, line({ type: 'assistant', timestamp: '2026-10-27T08:00:09.000Z', message: { id: 'r2', model: 'm', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Started the suite.' }] } }))
+  const alive = liveOf(state, { nowMs: now, mtimeMs: now - 20 * 60_000, running: true })
+  assert.equal(alive.working, true)
+  assert.equal(alive.phase, 'idle')
+  assert.equal(liveOf(state, { nowMs: now, mtimeMs: now - 2000, running: false }).phase, 'idle')
+
+  absorbLine(state, line({ type: 'attachment', timestamp: '2026-10-27T08:30:00.000Z', attachment: { type: 'queued_command', commandMode: 'task-notification', prompt: '<task-notification><task-id>bg1</task-id><status>completed</status></task-notification>' } }))
+  assert.equal(liveOf(state, { nowMs: now, mtimeMs: now - 1000, running: true }).phase, 'thinking')
+})
+
+test('live: a reply that has not ended yet still shows as writing', () => {
+  const now = Date.now()
+  const state = newScanState()
+  absorbLine(state, user('explain'))
+  absorbLine(state, line({ type: 'assistant', timestamp: '2026-10-27T08:00:09.000Z', message: { id: 'w1', model: 'm', stop_reason: null, content: [{ type: 'text', text: 'Part one' }] } }))
+  assert.equal(liveOf(state, { nowMs: now, mtimeMs: now - 1000, running: true }).phase, 'writing')
+})

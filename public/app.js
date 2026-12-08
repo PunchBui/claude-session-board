@@ -2287,7 +2287,7 @@ function renderWorking(c) {
   if (background.length) {
     if (!label) {
       const line = el('div', 'working-line')
-      line.append(el('span', 'pulse'), el('span', undefined, `${background.length} background ${background.length === 1 ? 'command' : 'commands'} running`))
+      line.append(el('span', 'pulse'), el('span', undefined, `Waiting on ${background.length} background ${background.length === 1 ? 'command' : 'commands'}`))
       row.append(line)
     }
     for (const task of background.slice(0, BACKGROUND_LINES)) {
