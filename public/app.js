@@ -1424,7 +1424,7 @@ function autosize(box) {
   box.style.height = `${Math.min(box.scrollHeight, 180)}px`
 }
 
-async function submitPrompt(id, box, chip) {
+async function submitPrompt(id, box, chip, via) {
   const typed = box.value.trim()
   const fresh = freshCommand(typed)
   if (fresh !== null) return startFreshChat(id, box, fresh)
@@ -1447,10 +1447,10 @@ async function submitPrompt(id, box, chip) {
     renderFocus()
   }
   setNote(id, 'Sending…')
-  let result = await postJson(busy ? '/api/queue' : '/api/prompt', { id, prompt, chip })
+  let result = await postJson(busy ? '/api/queue' : '/api/prompt', { id, prompt, chip, via })
   if (!busy && shouldQueue(result)) {
     dropPending(id, prompt)
-    result = await postJson('/api/queue', { id, prompt, chip })
+    result = await postJson('/api/queue', { id, prompt, chip, via })
   }
   if (result.ok) {
     setNote(id, null)
@@ -1505,9 +1505,9 @@ function reportChips(c, replies) {
   postJson('/api/chips/shown', { id: c.id, labels: replies.map((reply) => reply.label) }).catch(() => {})
 }
 
-async function askIfStuck(c, reply) {
+async function askIfStuck(c, reply, via) {
   setNote(c.id, 'Sending…')
-  const queued = await postJson('/api/queue', { id: c.id, prompt: reply.prompt, chip: reply.label })
+  const queued = await postJson('/api/queue', { id: c.id, prompt: reply.prompt, chip: reply.label, via })
   const item = queued.ok ? queued.data.queue?.items?.at(-1) : null
   if (!item) {
     setNote(c.id, queued.data?.error ?? 'Could not send')
@@ -1839,7 +1839,9 @@ function renderComposer(c) {
     const shortcut = chipShortcutIndex(event, dock.querySelectorAll('.quick-reply:not(:disabled)').length)
     if (shortcut >= 0) {
       event.preventDefault()
-      dock.querySelectorAll('.quick-reply:not(:disabled)')[shortcut].click()
+      const picked = dock.querySelectorAll('.quick-reply:not(:disabled)')[shortcut]
+      picked.dataset.via = 'alt'
+      picked.click()
       return
     }
     const options = ui.slashItems ?? []
@@ -1962,14 +1964,16 @@ function renderComposer(c) {
     const chips = el('div', 'quick-replies')
     for (const [index, reply] of replies.entries()) {
       const chip = el('button', 'quick-reply', reply.label)
+      if (index < 9) chip.append(el('kbd', 'quick-key', `Alt+${index + 1}`))
       const hint = index < 9 ? ` (Alt+${index + 1} in the prompt box)` : ''
       chip.title = (reply.stuck ? 'Interrupt the running prompt and ask it what it is waiting on' : `Send "${reply.prompt}"`) + hint
       chip.onclick = () => {
         chips.querySelectorAll('button').forEach((b) => { b.disabled = true })
-        if (reply.stuck) return askIfStuck(c, reply)
+        const via = chip.dataset.via
+        if (reply.stuck) return askIfStuck(c, reply, via)
         const sender = document.createElement('textarea')
         sender.value = reply.prompt
-        submitPrompt(c.id, sender, reply.label)
+        submitPrompt(c.id, sender, reply.label, via)
       }
       chips.append(chip)
     }

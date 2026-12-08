@@ -144,3 +144,14 @@ test('the board auto-focus posts are not logged as user actions', () => {
   assert.equal(isTrackedRoute('/api/focus'), false)
   assert.equal(isTrackedRoute('/api/focus/order'), false)
 })
+
+test('a chip picked with the Alt shortcut is counted apart from a mouse click', () => {
+  const alt = actionFrom({ route: '/api/prompt', body: { id: SESSION, prompt: 'yes', chip: 'Yes', via: 'alt' }, status: 202, userAgent: 'Mozilla', now: 9 })
+  assert.equal(alt.chipVia, 'alt')
+  assert.equal(actionFrom({ route: '/api/prompt', body: { id: SESSION, prompt: 'yes', chip: 'Yes', via: 'x' }, status: 202, userAgent: 'Mozilla', now: 9 }).chipVia, undefined)
+  const counts = summarizeActions([alt, { at: 10, route: '/api/prompt', status: 202, source: 'ui', chip: 'Yes' }], { now: 20, days: 1 })
+  assert.deepEqual(counts, [
+    { action: '/api/prompt chip-alt:Yes', count: 1 },
+    { action: '/api/prompt chip:Yes', count: 1 },
+  ])
+})
