@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FILTERS, workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, orderMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, reviewOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, MRS_POLL_MS, MRS_FAST_POLL_MS, mrsPollMs, DEPLOY_STALL_MS, BABYSIT_STALL_MS } from '../public/mrs.js'
+import { FILTERS, workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, orderMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, reviewOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, teamAskView, ASK_AGAIN_MS, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, MRS_POLL_MS, MRS_FAST_POLL_MS, mrsPollMs, DEPLOY_STALL_MS, BABYSIT_STALL_MS } from '../public/mrs.js'
 
 const NOW = Date.parse('2026-11-03T12:00:00Z')
 const HOUR = 3_600_000
@@ -327,4 +327,26 @@ test('a review is offered for open, non-draft merge requests that have a checkou
   assert.equal(reviewOffered(mr(3)), false)
   assert.equal(reviewOffered(mr(4, { folder, mergedAt: 5 })), false)
   assert.equal(reviewOffered(mr(5, { folder, draft: true })), false)
+})
+
+test('the team ask is new until the channel was asked, then asked, then ask again after a day', () => {
+  const view = (channelPinged) => teamAskView(mr(1, { channelPinged }), { now: NOW })
+  assert.deepEqual(view(null), { kind: 'ask', age: 0 })
+  assert.deepEqual(view(NOW - 2 * HOUR), { kind: 'asked', age: 2 * HOUR })
+  assert.equal(view(NOW - ASK_AGAIN_MS).kind, 'again')
+  assert.equal(view(NOW - 3 * DAY).kind, 'again')
+})
+
+test('the team ask does not depend on reviewers, draft, approval or verdict', () => {
+  const states = [{ reviewers: [] }, { reviewers: ['a'] }, { draft: true }, { approved: true }, { verdict: { code: 'ci-failed' } }]
+  for (const state of states) {
+    assert.equal(teamAskView(mr(1, { channelPinged: NOW - HOUR, ...state }), { now: NOW }).kind, 'asked')
+    assert.equal(teamAskView(mr(1, state), { now: NOW }).kind, 'ask')
+  }
+})
+
+test('the ask again interval can be set by the server', () => {
+  const asked = mr(1, { channelPinged: NOW - 2 * HOUR })
+  assert.equal(teamAskView(asked, { now: NOW, afterMs: HOUR }).kind, 'again')
+  assert.equal(teamAskView(asked, { now: NOW, afterMs: 3 * HOUR }).kind, 'asked')
 })

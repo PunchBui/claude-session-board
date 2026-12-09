@@ -7,7 +7,7 @@ import { listOps, phaseLabel } from './patch.js'
 import { warmthOf, warmthTip } from './warmth.js'
 import { quickReplies, stalledFor, lastAssistantText, chipShortcutIndex } from './quickreply.js'
 import { overlapFor, commitOnlyPrompt, relativeTo } from './overlapwarn.js'
-import { workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, reviewOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, mrsPollMs, failedCiBabysitTargets, pingDueTargets } from './mrs.js'
+import { workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, reviewOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, teamAskView, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, mrsPollMs, failedCiBabysitTargets, pingDueTargets } from './mrs.js'
 import { diffLoops, withoutTickFinishes, untilLabel, countdownLabel, spanLabel as shortSpan, loopTip, statusTip, byLatestEnded, diffBackground, diffDetached } from './loops.js'
 import { SCOPE_FILTERS, SKILL_SORTS, dailyUses, dayKeys, scopeLabel, skillCounts, skillTemperature, skillTip, summarize, usesInRange, visibleSkills } from './skills.js'
 import { attachTip, hideTip } from './tip.js'
@@ -4239,23 +4239,34 @@ async function pingMrChannel(mr, button) {
   mr.channelPinged = data.pingedAt
   const mark = (list) => list.map((item) => (item.url === mr.url ? { ...item, channelPinged: data.pingedAt } : item))
   state.mrs.data = { ...state.mrs.data, authored: mark(state.mrs.data.authored), reviewing: mark(state.mrs.data.reviewing), merged: mark(state.mrs.data.merged ?? []) }
-  button.textContent = pingedLabel(data.pingedAt)
+  button.textContent = channelAskLabel(mr)
+  button.classList.remove('due')
   button.pingError = null
 }
 
+const askAfterMs = () => state.mrs.data?.pingAfterMs ?? undefined
+
 function channelTip(mr, button) {
   const channel = `#${state.mrs.data.reviewChannel}`
+  const view = teamAskView(mr, { afterMs: askAfterMs() })
   if (button.pingError) return { heading: 'Ask failed', text: button.pingError, rows: [] }
-  if (!mr.channelPinged) return { heading: `Ask ${channel}`, text: `Posts a Slack message in ${channel} asking the team to review this merge request.`, rows: [] }
+  if (view.kind === 'ask') return { heading: `Ask ${channel}`, text: `Posts a Slack message in ${channel} asking the team to review this merge request.`, rows: [] }
   return {
-    heading: `Asked ${channel}`,
-    text: 'A review request was already posted in the channel. Clicking again posts another message straight away.',
-    rows: [['Sent', new Date(mr.channelPinged).toLocaleString()], ['Ago', shortSpan(Date.now() - mr.channelPinged)]],
+    heading: view.kind === 'again' ? `Ask ${channel} again` : `Asked ${channel}`,
+    text: view.kind === 'again' ? 'No approval since this request went out. Clicking posts another message straight away.' : 'A review request was already posted in the channel. Clicking again posts another message straight away.',
+    rows: [['Sent', new Date(mr.channelPinged).toLocaleString()], ['Ago', shortSpan(view.age)]],
   }
 }
 
+function channelAskLabel(mr) {
+  const view = teamAskView(mr, { afterMs: askAfterMs() })
+  if (view.kind === 'ask') return 'Ask team to review'
+  return view.kind === 'again' ? `Ask again (asked ${shortSpan(view.age)} ago)` : `Asked (${shortSpan(view.age)} ago)`
+}
+
 function mrChannelAsk(mr) {
-  const button = el('button', mr.pingDue?.team ? 'btn mr-ping mr-ask-team due' : 'btn mr-ping mr-ask-team', mr.channelPinged ? pingedLabel(mr.channelPinged) : 'Ask team')
+  const again = teamAskView(mr, { afterMs: askAfterMs() }).kind === 'again' || mr.pingDue?.team
+  const button = el('button', again ? 'btn mr-ping mr-ask-team due' : 'btn mr-ping mr-ask-team', channelAskLabel(mr))
   button.onclick = () => pingMrChannel(mr, button)
   return attachTip(button, () => channelTip(mr, button))
 }

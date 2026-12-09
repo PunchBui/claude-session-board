@@ -1949,7 +1949,7 @@ const getRoutes = {
     const folders = await settleWithin(resolving, FOLDER_WAIT_MS)
     const shown = withFolders(folders ? withLinks : { ...withLinks, refreshing: true }, lastFolders)
     const reviewChannel = await currentReviewChannel()
-    return json(res, 200, withReviews(withDeploy(withBabysit({ ...withPingDue(withPings(withFocus(shown, next.urls), await readMrPings(), reviewChannel), { events: await readJson(MR_EVENTS_FILE, {}), now: Date.now(), afterMs: PING_DUE_MS }), reviewChannel: reviewChannel || null, reviewChannelLocked: Boolean(REVIEW_CHANNEL_ENV) }, await readMrBabysit()), await readMrDeploy()), await readMrReviews()))
+    return json(res, 200, withReviews(withDeploy(withBabysit({ ...withPingDue(withPings(withFocus(shown, next.urls), await readMrPings(), reviewChannel), { events: await readJson(MR_EVENTS_FILE, {}), now: Date.now(), afterMs: PING_DUE_MS }), reviewChannel: reviewChannel || null, reviewChannelLocked: Boolean(REVIEW_CHANNEL_ENV), pingAfterMs: PING_DUE_MS }, await readMrBabysit()), await readMrDeploy()), await readMrReviews()))
   },
   async '/api/flow'(url, res) {
     return json(res, 200, await flowPage())

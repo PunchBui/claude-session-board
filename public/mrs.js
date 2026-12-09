@@ -165,6 +165,14 @@ const FAILED_CI_SKIP = new Set(['needs-you'])
 export const failedCiBabysitTargets = (mrs, now = Date.now()) =>
   mrs.filter((mr) => mr.role === 'authored' && !mr.draft && mr.verdict?.code === 'ci-failed' && !FAILED_CI_SKIP.has(mr.babysit?.state) && babysitOffered(mr, now))
 
+export const ASK_AGAIN_MS = 24 * 60 * 60_000
+
+export function teamAskView(mr, { now = Date.now(), afterMs = ASK_AGAIN_MS } = {}) {
+  if (!mr.channelPinged) return { kind: 'ask', age: 0 }
+  const age = Math.max(0, now - mr.channelPinged)
+  return { kind: age >= afterMs ? 'again' : 'asked', age }
+}
+
 export function pingDueTargets(mrs) {
   const targets = []
   for (const mr of mrs) {
