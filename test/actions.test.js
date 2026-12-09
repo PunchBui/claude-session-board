@@ -155,3 +155,12 @@ test('a chip picked with the Alt shortcut is counted apart from a mouse click', 
     { action: '/api/prompt chip:Yes', count: 1 },
   ])
 })
+
+test('a long typed prompt after chips is counted apart from short misses', () => {
+  const log = [
+    { at: 1000, route: '/api/prompt', status: 200, source: 'ui', typedAfterChips: 'other:9' },
+    { at: 1000, route: '/api/prompt', status: 200, source: 'ui', typedAfterChips: 'other:3' },
+  ]
+  const actions = Object.fromEntries(summarizeActions(log, { now: 2000 }).map((row) => [row.action, row.count]))
+  assert.deepEqual(actions, { '/api/prompt typed-after-chips:other-long': 1, '/api/prompt typed-after-chips:other': 1 })
+})
