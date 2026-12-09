@@ -4250,7 +4250,7 @@ function channelTip(mr, button) {
   const channel = `#${state.mrs.data.reviewChannel}`
   const view = teamAskView(mr, { afterMs: askAfterMs() })
   if (button.pingError) return { heading: 'Ask failed', text: button.pingError, rows: [] }
-  if (view.kind === 'ask') return { heading: `Ask ${channel}`, text: `Posts a Slack message in ${channel} asking the team to review this merge request.`, rows: [] }
+  if (view.kind === 'ask') return { heading: `Ask ${channel}`, text: `Posts a Slack message in ${channel} asking the team to review this merge request${state.mrs.data.reviewMention ? ', mentioning the review user group' : ''}.`, rows: [] }
   return {
     heading: view.kind === 'again' ? `Ask ${channel} again` : `Asked ${channel}`,
     text: view.kind === 'again' ? 'No approval since this request went out. Clicking posts another message straight away.' : 'A review request was already posted in the channel. Clicking again posts another message straight away.',
@@ -4571,7 +4571,9 @@ async function editReviewChannel() {
   const data = state.mrs.data
   const answer = window.prompt('Slack channel to ask for reviews in (name only, for example team-reviews). Leave empty to turn Ask team off.', data.reviewChannel ?? '')
   if (answer === null) return
-  const { ok, data: result } = await postJson('/api/mrs/review-channel', { channel: answer })
+  const mention = answer.trim() ? window.prompt('Slack user group to mention in the request (its ID, which starts with S, for example S0123ABCDEF). Leave empty to mention nobody.', data.reviewMention ?? '') : ''
+  if (mention === null) return
+  const { ok, data: result } = await postJson('/api/mrs/review-channel', { channel: answer, mention })
   if (!ok) {
     window.alert(result.error ?? 'Could not save the channel')
     return

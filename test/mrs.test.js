@@ -702,3 +702,21 @@ test('a merge request link that passes the pattern but has no project path is a 
     await assert.rejects(call(), (error) => error instanceof InvalidMrUrlError)
   }
 })
+
+test('the review mention accepts a user group id in any common form and posts a real subteam mention', async () => {
+  const { reviewMentionFrom, resolveReviewMention, channelPingMessage, pingChannel } = await import('../lib/ping.js')
+  for (const form of ['S0123ABCDEF', 's0123abcdef', ' <!subteam^S0123ABCDEF> ', '<!subteam^S0123ABCDEF|@some-group>', '<@S0123ABCDEF>', '@S0123ABCDEF']) {
+    assert.equal(reviewMentionFrom(form), '<!subteam^S0123ABCDEF>', form)
+  }
+  for (const form of ['@some-group', 'some-group', 'U0123ABCDEF', '', undefined, 'S1']) assert.equal(reviewMentionFrom(form), '', String(form))
+  assert.equal(resolveReviewMention({ env: 'S0AAAAAAA', saved: { mention: 'S0BBBBBBB' } }), '<!subteam^S0AAAAAAA>')
+  assert.equal(resolveReviewMention({ env: '', saved: { mention: 'S0BBBBBBB' } }), '<!subteam^S0BBBBBBB>')
+  assert.equal(resolveReviewMention({ env: '', saved: null }), '')
+  assert.equal(channelPingMessage('Fix it', 'https://x/1'), 'Hi team, Please help review Fix it, https://x/1')
+  assert.equal(channelPingMessage('Fix it', 'https://x/1', '<!subteam^S0AAAAAAA>'), 'Hi team <!subteam^S0AAAAAAA>, Please help review Fix it, https://x/1')
+  let prompt = ''
+  const sent = await pingChannel({ mr: { title: 'Fix it', url: 'https://x/1' }, channel: 'team-x', mention: '<!subteam^S0AAAAAAA>', run: async (bin, p) => { prompt = p; return 'SENT' } })
+  assert.equal(sent.message, 'Hi team <!subteam^S0AAAAAAA>, Please help review Fix it, https://x/1')
+  assert.ok(prompt.includes(JSON.stringify(sent.message)))
+})
+

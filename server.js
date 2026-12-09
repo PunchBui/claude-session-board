@@ -28,7 +28,7 @@ import { MAX_WATCHES, parseWatchInput, parseWatchesFile, isWatchDue, watchPrompt
 import { overlapsOf } from './lib/overlap.js'
 import { createCardCache, cardVersion, timeBucket, parseHave, focusDelta } from './lib/cardcache.js'
 import { handoffFile, handoffPrompt, handoffLink } from './lib/handoff.js'
-import { pingReviewer, pingChannel, reviewChannelFrom, resolveReviewChannel } from './lib/ping.js'
+import { pingReviewer, pingChannel, reviewChannelFrom, resolveReviewChannel, reviewMentionFrom, resolveReviewMention } from './lib/ping.js'
 import { resolveSpawnEnv } from './lib/env.js'
 import { createMrCache, InvalidMrUrlError, withSessions, withFocus, withPings, withPingDue, PING_AFTER_MS, recordPing, toggleFocus, autoFocusNew, isMrUrl, addLabel, closeMr, setAutoMerge, mrState, withAutoMerge, withLabel, ADDABLE_LABELS, glab, GITLAB_HOST } from './lib/mrs.js'
 import { backgroundTasks, backgroundCounts, sessionBackground, readableOutputPath } from './lib/background.js'
@@ -119,6 +119,7 @@ const isKvMr = (mr) => KV_REPO.test(mr.project ?? '')
 const ADOPT_POLL_MS = 2000
 const CLAUDE_BIN = resolveClaudeBin({ configured: process.env.CLAUDE_BIN, home: homedir() })
 const REVIEW_CHANNEL_ENV = reviewChannelFrom(process.env.REVIEW_SLACK_CHANNEL)
+const REVIEW_MENTION_ENV = reviewMentionFrom(process.env.REVIEW_SLACK_MENTION)
 const REVIEW_CHANNEL_FILE = join(DATA_DIR, 'review-channel.json')
 const PROMPT_PERMISSION_MODE = process.env.PROMPT_PERMISSION_MODE ?? 'bypassPermissions'
 const JIRA_BASE_URL = process.env.JIRA_BASE_URL ?? null
@@ -449,6 +450,7 @@ async function sideChatCard(id) {
   return { ...card, run: manager.publicRun(id), queue: publicQueue(id) }
 }
 
+const currentReviewMention = async () => resolveReviewMention({ env: REVIEW_MENTION_ENV, saved: await readJson(REVIEW_CHANNEL_FILE, null) })
 const currentReviewChannel = async () => resolveReviewChannel({ env: REVIEW_CHANNEL_ENV, saved: await readJson(REVIEW_CHANNEL_FILE, null) })
 
 const plainObject = (parsed) => (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {})
@@ -1569,7 +1571,7 @@ const postRoutes = {
     if (pingsInFlight.has(body.url)) return json(res, 409, { error: 'A ping for this merge request is already being sent.' })
     pingsInFlight.add(body.url)
     try {
-      const { channel } = await pingChannel({ mr, channel: reviewChannel, bin: CLAUDE_BIN, env: spawnEnv })
+      const { channel } = await pingChannel({ mr, channel: reviewChannel, mention: await currentReviewMention(), bin: CLAUDE_BIN, env: spawnEnv })
       const pingedAt = Date.now()
       await savePing(body.url, `#${channel}`, pingedAt)
       return json(res, 200, { ok: true, channel, pingedAt })
@@ -1582,12 +1584,14 @@ const postRoutes = {
   },
   async '/api/mrs/review-channel'(body, res) {
     if (REVIEW_CHANNEL_ENV) return json(res, 409, { error: 'REVIEW_SLACK_CHANNEL is set, so it overrides this setting' })
-    if (typeof body.channel !== 'string') return json(res, 400, { error: 'bad request' })
+    if (typeof body.channel !== 'string' || (body.mention !== undefined && typeof body.mention !== 'string')) return json(res, 400, { error: 'bad request' })
     const channel = reviewChannelFrom(body.channel)
     if (body.channel.trim() && !channel) return json(res, 400, { error: 'Use a Slack channel name: lowercase letters, numbers, hyphens and underscores.' })
-    if (channel) await writeJson(REVIEW_CHANNEL_FILE, { channel })
+    const mention = body.mention === undefined ? reviewMentionFrom((await readJson(REVIEW_CHANNEL_FILE, null))?.mention) : reviewMentionFrom(body.mention)
+    if (body.mention?.trim() && !mention) return json(res, 400, { error: 'Use the Slack user group ID (it starts with S, for example S0123ABCDEF) or its <!subteam^ID> mention.' })
+    if (channel) await writeJson(REVIEW_CHANNEL_FILE, mention ? { channel, mention } : { channel })
     else await rm(REVIEW_CHANNEL_FILE, { force: true })
-    return json(res, 200, { ok: true, channel: channel || null })
+    return json(res, 200, { ok: true, channel: channel || null, mention: mention || null })
   },
   async '/api/focus'(body, res) {
     if (!SESSION_ID.test(body.id ?? '') || typeof body.focused !== 'boolean') return json(res, 400, { error: 'bad request' })
@@ -1949,7 +1953,7 @@ const getRoutes = {
     const folders = await settleWithin(resolving, FOLDER_WAIT_MS)
     const shown = withFolders(folders ? withLinks : { ...withLinks, refreshing: true }, lastFolders)
     const reviewChannel = await currentReviewChannel()
-    return json(res, 200, withReviews(withDeploy(withBabysit({ ...withPingDue(withPings(withFocus(shown, next.urls), await readMrPings(), reviewChannel), { events: await readJson(MR_EVENTS_FILE, {}), now: Date.now(), afterMs: PING_DUE_MS }), reviewChannel: reviewChannel || null, reviewChannelLocked: Boolean(REVIEW_CHANNEL_ENV), pingAfterMs: PING_DUE_MS }, await readMrBabysit()), await readMrDeploy()), await readMrReviews()))
+    return json(res, 200, withReviews(withDeploy(withBabysit({ ...withPingDue(withPings(withFocus(shown, next.urls), await readMrPings(), reviewChannel), { events: await readJson(MR_EVENTS_FILE, {}), now: Date.now(), afterMs: PING_DUE_MS }), reviewChannel: reviewChannel || null, reviewChannelLocked: Boolean(REVIEW_CHANNEL_ENV), reviewMention: (await currentReviewMention()) || null, pingAfterMs: PING_DUE_MS }, await readMrBabysit()), await readMrDeploy()), await readMrReviews()))
   },
   async '/api/flow'(url, res) {
     return json(res, 200, await flowPage())
