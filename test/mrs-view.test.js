@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FILTERS, workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, orderMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, reviewOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, MRS_POLL_MS, MRS_FAST_POLL_MS, mrsPollMs, DEPLOY_STALL_MS, BABYSIT_STALL_MS } from '../public/mrs.js'
+import { FILTERS, workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, orderMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, reviewOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, labelAction, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, MRS_POLL_MS, MRS_FAST_POLL_MS, mrsPollMs, DEPLOY_STALL_MS, BABYSIT_STALL_MS } from '../public/mrs.js'
 
 const NOW = Date.parse('2026-11-03T12:00:00Z')
 const HOUR = 3_600_000
@@ -327,4 +327,23 @@ test('a review is offered for open, non-draft merge requests that have a checkou
   assert.equal(reviewOffered(mr(3)), false)
   assert.equal(reviewOffered(mr(4, { folder, mergedAt: 5 })), false)
   assert.equal(reviewOffered(mr(5, { folder, draft: true })), false)
+})
+
+test('an authored MR that waits on review or has no reviewer offers Ask team to review', () => {
+  for (const code of ['no-reviewer', 'waiting', 'stale']) {
+    assert.deepEqual(labelAction(mr(1, { verdict: { code }, labels: [] })), { label: 'Ready for review', text: 'Ask team to review' })
+  }
+})
+
+test('Ask team to review is not offered once the review label is on, or for other verdicts and roles', () => {
+  assert.equal(labelAction(mr(1, { verdict: { code: 'waiting' }, labels: ['Ready for review'] })), null)
+  assert.equal(labelAction(mr(1, { verdict: { code: 'waiting' }, labels: ['ready-for-review'] }))?.label, 'Ready for review')
+  assert.equal(labelAction(mr(1, { verdict: { code: 'ci-failed' }, labels: [] })), null)
+  assert.equal(labelAction(mr(1, { verdict: { code: 'waiting' }, labels: [], draft: true })), null)
+  assert.equal(labelAction(mr(1, { verdict: { code: 'waiting' }, labels: [], role: 'reviewing' })), null)
+})
+
+test('an approved authored MR still offers Add Ready to merge', () => {
+  assert.deepEqual(labelAction(mr(1, { verdict: { code: 'approved' }, labels: [] })), { label: 'Ready to merge', text: 'Add Ready to merge' })
+  assert.equal(labelAction(mr(1, { verdict: { code: 'approved' }, labels: ['Ready to deploy'] })), null)
 })

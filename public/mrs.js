@@ -103,6 +103,16 @@ export function babysitView(entry, now = Date.now()) {
 export const babysitOffered = (mr, now = Date.now()) =>
   mr.role === 'authored' && fixOffered(mr) && !babysitView(mr.babysit, now)?.active && mr.babysit?.state !== 'merged'
 
+const LABEL_BY_VERDICT = { approved: 'Ready to merge', 'no-reviewer': 'Ready for review', waiting: 'Ready for review', stale: 'Ready for review' }
+const LABEL_PRESENT = { 'Ready to merge': /^ready to (merge|deploy)$/i, 'Ready for review': /^ready (to|for) review$/i }
+
+export function labelAction(mr) {
+  if (mr.role !== 'authored' || mr.mergedAt || mr.draft) return null
+  const label = LABEL_BY_VERDICT[mr.verdict?.code]
+  if (!label || mr.labels?.some((name) => LABEL_PRESENT[label].test(name))) return null
+  return { label, text: label === 'Ready for review' ? 'Ask team to review' : `Add ${label}` }
+}
+
 export function withMrReference(current, mr) {
   const reference = `Merge request: ${mr.url}\n${mr.title}\n\n`
   const kept = current.trim()
