@@ -82,7 +82,7 @@ const workDir = (name) => join(dirs.work, name)
 for (const [name, [committed, dirty, untracked]] of Object.entries(repos)) makeRepo(workDir(name), committed, dirty, untracked)
 
 const sessions = []
-function addSession({ title, project, status, detail, turns, ageMs, context, transcript, starred = false, history = 0 }) {
+function addSession({ title, project, status, detail, turns, ageMs, context, transcript, starred = false, history = 0, extra = {} }) {
   const cliSessionId = randomUUID()
   const sessionId = `local_${randomUUID()}`
   const cwd = workDir(project)
@@ -113,6 +113,7 @@ function addSession({ title, project, status, detail, turns, ageMs, context, tra
     lastActivityAt: NOW - ageMs,
     completedTurns: turns,
     postTurnSummary: { status_category: status, status_detail: detail },
+    ...extra,
   }, null, 2))
   sessions.push({ sessionId, file, starred, ageMs, title })
   return sessionId
@@ -205,6 +206,30 @@ addSession({ title: 'Investigate the slow search endpoint', project: 'api-server
 addSession({ title: 'Upgrade the build to Node 22', project: 'web-app', status: 'completed', detail: 'CI and local builds pass on Node 22', turns: 4, ageMs: 1 * DAY, history: 11, context: 47000, transcript: (ctx) => [user(ago(26 * HOUR), 'Upgrade the build to Node 22 and fix whatever breaks.'), reply(ago(25 * HOUR), ctx, say('Upgraded. Two packages needed a minor bump and one deprecated API was replaced. CI is green.'))] })
 addSession({ title: 'Fix the crash when rotating the screen', project: 'mobile-app', status: 'blocked', detail: 'Cannot reproduce on an emulator; needs a device log', turns: 6, ageMs: 2 * DAY, history: 16, context: 83000, transcript: (ctx) => [user(ago(50 * HOUR), 'The app crashes when the screen rotates on the checkout screen.'), reply(ago(49 * HOUR), ctx, say('I could not reproduce this on an emulator. If you can capture a device log from a crash, I can pinpoint it.'))] })
 addSession({ title: 'Add pagination to the orders API', project: 'api-server', status: 'completed', detail: 'Cursor pagination added with tests', turns: 7, ageMs: 3 * DAY, history: 13, context: 55000, transcript: (ctx) => [user(ago(74 * HOUR), 'Add cursor pagination to the orders endpoint.'), reply(ago(73 * HOUR), ctx, say('Added cursor pagination with a default page size of 50, and tests for the first, middle and last pages.'))] })
+
+function addSideChat(parent, project, ageMs, turns) {
+  return addSession({ title: 'Side chat', project, status: 'completed', detail: null, turns: turns.length / 2, ageMs, context: 30000, extra: { createdAt: ago(turns[0][1]), spawnedFrom: { sessionId: parent, sideSession: true, btw: true } }, transcript: (ctx) => turns.map(([role, at, body]) => (role === 'user' ? user(ago(at), body) : reply(ago(at), ctx, say(body)))) })
+}
+
+addSideChat(darkMode, 'web-app', 90 * SECOND, [
+  ['user', 3 * MINUTE, 'Why does the toggle read the system setting before localStorage?'],
+  ['assistant', 2.5 * MINUTE, 'It does not: `useTheme` reads `localStorage` first and only falls back to `prefers-color-scheme` when nothing is saved. The order in the file looks reversed because the media query listener is registered at the top, but it only fires when the saved value is empty.'],
+  ['user', 2 * MINUTE, 'So a saved "light" wins even when the OS is dark?'],
+  ['assistant', 90 * SECOND, 'Yes. A saved choice always wins. Clearing it in **Settings → Appearance → Use system setting** brings the OS preference back.'],
+])
+addSideChat(darkMode, 'web-app', 40 * MINUTE, [
+  ['user', 42 * MINUTE, 'Which tests cover the settings page today?'],
+  ['assistant', 40 * MINUTE, 'Two: `SettingsPage.test.tsx` renders every section, and `settings.e2e.ts` saves a change and reloads. Neither checks the theme yet.'],
+])
+const closedSide = addSideChat(darkMode, 'web-app', 3 * HOUR, [
+  ['user', 3.1 * HOUR, 'What does the data-theme attribute do?'],
+  ['assistant', 3 * HOUR, 'It switches which block of CSS variables applies. `[data-theme=dark]` overrides the colour tokens defined on `:root`.'],
+])
+addSideChat(checkout, 'api-server', 6 * MINUTE, [
+  ['user', 8 * MINUTE, 'Would the retry option still lose coupons under heavy load?'],
+  ['assistant', 6 * MINUTE, 'It could. Three retries cover the test, but with many concurrent writers a request can fail all three and the coupon is dropped. The lock removes that case.'],
+])
+writeFileSync(join(dirs.data, 'side-chats.json'), JSON.stringify({ closed: [closedSide] }, null, 2))
 
 const focused = sessions.filter((s) => s.starred).map((s) => s.sessionId)
 writeFileSync(join(dirs.data, 'focus.json'), JSON.stringify({ ids: focused }, null, 2))

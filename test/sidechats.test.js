@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { sideChatParent, isSideChat, ownsLoops, isSpawnedTask, spawnedParent, ownChat, forkedAt, sideChatTitle, firstQuestion, parseClosedFile, setClosed, countOpenSideChats, sideChatRow, MAX_CLOSED } from '../lib/sidechats.js'
-import { mainSessions, sideChatGroups, sideChatCount, ownReplies } from '../public/sidechats.js'
+import { mainSessions, sideChatGroups, sideChatCount, ownReplies, pickSideChat, sideChatStatus, parseSideChatPrefs, sideChatPrefsText } from '../public/sidechats.js'
 import { newSessionIds } from '../public/autofocus.js'
 import { newScanState, absorbLine, createScanStore } from '../lib/scan.js'
 import { newBoardSession, validBoardEntry, boardRaw } from '../lib/boardsessions.js'
@@ -245,4 +245,38 @@ test('a task Claude desktop spawned into its own session is not a side chat for 
 test('a side chat does not own the loop it copied from its parent', () => {
   assert.equal(ownsLoops({ sessionId: 'local_board-child', sideChatOf: 'local_board-0a1b2c3d-0000-4000-8000-000000000001' }), false)
   assert.equal(ownsLoops({ sessionId: 'local_board-main' }), true)
+})
+
+test('the side chat pane shows the chosen side chat only when it belongs to the session', () => {
+  const items = [{ id: 'local_s1', parentId: PARENT }, { id: 'local_s2', parentId: 'local_other' }]
+  assert.equal(pickSideChat(items, PARENT, 'local_s1').id, 'local_s1')
+  assert.equal(pickSideChat(items, PARENT, 'local_s2'), null)
+  assert.equal(pickSideChat(items, PARENT, 'local_gone'), null)
+  assert.equal(pickSideChat(items, PARENT, null), null)
+  assert.equal(pickSideChat(items, null, 'local_s1'), null)
+})
+
+test('a side chat status puts a waiting question ahead of work, and work ahead of closed', () => {
+  assert.equal(sideChatStatus({ running: true }, { run: { pending: [{ id: 'q' }] } }), 'asking')
+  assert.equal(sideChatStatus({ running: true, closed: true }), 'working')
+  assert.equal(sideChatStatus({}, { run: { state: 'running' } }), 'working')
+  assert.equal(sideChatStatus({}, { active: true }), 'working')
+  assert.equal(sideChatStatus({ closed: true }), 'closed')
+  assert.equal(sideChatStatus({}), 'idle')
+  assert.equal(sideChatStatus(null), 'idle')
+})
+
+test('side chat pane choices survive a reload and drop anything that is not a session id', () => {
+  const prefs = parseSideChatPrefs(JSON.stringify({ active: { [PARENT]: 'local_s1', bad: 'local_s2', local_p2: '../x' }, minimized: [PARENT, 7, 'nope'], scope: 'all' }))
+  assert.deepEqual([...prefs.active], [[PARENT, 'local_s1']])
+  assert.deepEqual([...prefs.minimized], [PARENT])
+  assert.equal(prefs.scope, 'all')
+  assert.deepEqual(parseSideChatPrefs(sideChatPrefsText(prefs)), prefs)
+  const empty = parseSideChatPrefs('not json')
+  assert.equal(empty.active.size, 0)
+  assert.equal(empty.minimized.size, 0)
+  assert.equal(empty.scope, 'session')
+  assert.equal(parseSideChatPrefs(null).scope, 'session')
+  const many = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`local_p${i}`, `local_s${i}`]))
+  assert.equal(parseSideChatPrefs(JSON.stringify({ active: many })).active.size, 50)
 })

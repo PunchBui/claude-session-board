@@ -20,7 +20,7 @@ import { initMobile, isMobile } from './mobile.js'
 import { initLinkMenu } from './linkmenu.js'
 import { monthGrid, weekGrid, dayGrid, shiftAnchor, eventsByDay, dayKey, modelLabel, effortLabel } from './calendar.js'
 import { addEvents, markAllRead, markRead, markSessionRead, unreadCount } from './history.js'
-import { mainSessions, sideChatGroups, sideChatCount, ownReplies } from './sidechats.js'
+import { mainSessions, sideChatGroups, sideChatCount, ownReplies, pickSideChat, sideChatStatus, parseSideChatPrefs, sideChatPrefsText } from './sidechats.js'
 import { createTimeline } from './timelineview.js'
 import { coalesce } from './coalesce.js'
 import { createFlowView } from './flowview.js'
@@ -80,7 +80,7 @@ const state = {
   loops: { data: null, at: 0, failed: false },
   timeline: { at: 0 },
   background: { data: null, at: 0, failed: false, output: new Map(), outputFailedAt: new Map(), loading: new Set() },
-  sideChats: { data: null, at: 0, failed: false, failedCards: new Set(), cards: new Map(), fetched: new Map(), loading: new Set(), open: new Set(), starting: new Set(), drafts: new Map(), notes: new Map(), pending: new Map(), closedOpen: false },
+  sideChats: { data: null, at: 0, failed: false, failedCards: new Set(), cards: new Map(), fetched: new Map(), loading: new Set(), active: new Map(), minimized: new Set(), scope: 'session', starting: new Map(), drafts: new Map(), notes: new Map(), pending: new Map(), closedOpen: false },
   panel: { open: false, tab: 'background', scope: 'session', closed: new Set(), opened: new Set(), finishedOpen: false, endedOpen: false },
   mrs: { data: null, filter: 'all', temp: null, at: 0, loading: false, manual: false, picked: [], scrolled: false },
   flow: { at: 0, timer: null },
@@ -95,6 +95,7 @@ try {
   state.alertsOn = localStorage.getItem('board.alerts') === '1'
   state.usage.days = Number(localStorage.getItem('board.usageDays')) || 30
   Object.assign(state.panel, JSON.parse(localStorage.getItem('board.panel') || '{}'))
+  Object.assign(state.sideChats, parseSideChatPrefs(localStorage.getItem('board.sideChat')))
   // On a phone the panel covers the whole chat, so it never comes back open after a reload.
   if (isMobile()) state.panel.open = false
   state.usage.metric = localStorage.getItem('board.usageMetric') || 'output'
@@ -2341,7 +2342,7 @@ function renderChat(c) {
     chat.closest('.card').dataset.stick = 'true'
     chat.scrollTo({ top: chat.scrollHeight, behavior: 'smooth' })
   }
-  wrap.append(chat, jump)
+  wrap.append(chat, jump, sidePillNode(c))
   return wrap
 }
 
@@ -2708,6 +2709,10 @@ function patchChat(view, oldWrap, newWrap, next) {
     was.replaceWith(node)
   })
   for (let k = 0; k < remove; k += 1) oldInner.lastElementChild.remove()
+  const oldPill = oldWrap.querySelector(':scope > .sc-pill')
+  const newPill = newWrap.querySelector(':scope > .sc-pill')
+  if (oldPill && newPill) oldPill.replaceWith(newPill)
+  else if (newPill) oldWrap.append(newPill)
 }
 
 function scrollers(node) {
@@ -3433,9 +3438,9 @@ function startSideFromComposer(id, box, question) {
   box.value = ''
   state.drafts.delete(id)
   autosize(box)
-  if (!(state.panel.open && state.panel.tab === 'sidechats')) openPanelTab('sidechats')
+  showSidePane({ parentId: id, chosen: null })
   if (question) return startSideChat(card, question)
-  requestAnimationFrame(() => document.querySelector(`textarea[data-keep="sc:new:${CSS.escape(id)}"]`)?.focus())
+  focusSideComposer()
 }
 
 function startFreshChat(id, box, firstPrompt) {
@@ -5314,11 +5319,10 @@ function mapButton(focus, title, className, size) {
 }
 
 function openPanelTab(tab) {
-  const side = tab === 'sidechats'
-  if (state.panel.open && side === (state.panel.tab === 'sidechats')) return togglePanel()
+  if (tab === 'sidechats') return toggleSidePane()
+  if (state.panel.open && state.panel.tab !== 'sidechats') return togglePanel()
   state.panel.open = true
-  if (side || state.panel.tab === 'sidechats') state.panel.tab = tab
-  if (side) state.panel.scope = 'session'
+  if (state.panel.tab === 'sidechats') state.panel.tab = tab
   savePanel()
   renderFocus()
   loadTaskData()
@@ -5330,10 +5334,10 @@ function sideChatButton(c) {
   b.type = 'button'
   b.append(icon('message-circle', { size: 16 }))
   if (count) b.append(el('span', 'tasks-n', String(count)))
-  b.title = count ? `Side chats (${count} open)` : 'Side chat: ask a quick question on a copy of this conversation'
-  b.setAttribute('aria-label', 'Side chats')
+  b.title = `${count ? `Side chat (${count} open)` : 'Side chat: ask a question about this conversation without adding to it'} · ${modKey()};`
+  b.setAttribute('aria-label', 'Side chat')
   b.setAttribute('aria-pressed', String(state.panel.open && state.panel.tab === 'sidechats'))
-  b.onclick = () => openPanelTab('sidechats')
+  b.onclick = () => toggleSidePane(c.id)
   return b
 }
 
@@ -5515,20 +5519,21 @@ async function startSideChat(c, prompt) {
   const sc = state.sideChats
   const key = `new:${c.id}`
   if (!prompt || sc.starting.has(c.id)) return
-  sc.starting.add(c.id)
-  sc.notes.set(key, 'Starting a side chat on a copy of this conversation…')
+  sc.starting.set(c.id, { text: prompt, at: Date.now() })
+  sc.drafts.delete(key)
+  sc.notes.delete(key)
   renderTaskPanel()
   const result = await postJson('/api/side-chats', { id: c.id, prompt })
   sc.starting.delete(c.id)
   if (result.ok) {
-    sc.drafts.delete(key)
-    sc.notes.delete(key)
-    sc.open.add(result.data.id)
+    sc.active.set(c.id, result.data.id)
+    saveSidePrefs()
     sc.pending.set(result.data.id, { text: prompt, at: Date.now() })
     await loadSideChats()
     await loadSideChat(result.data.id)
     sideBurst()
   } else {
+    sc.drafts.set(key, prompt)
     sc.notes.set(key, result.data.error ?? 'Could not start the side chat')
   }
   renderTaskPanel()
@@ -5576,18 +5581,212 @@ async function stopSideChat(r) {
 async function closeSideChat(r, closed) {
   const result = await postJson('/api/side-chats/close', { id: r.id, closed })
   if (!result.ok) state.sideChats.notes.set(`reply:${r.id}`, result.data.error ?? 'Could not update the side chat')
-  if (closed) state.sideChats.open.delete(r.id)
   await loadSideChats()
   state.signature = ''
   refresh()
 }
 
-function sideChatDetail(r, showParent) {
+function modKey() {
+  return /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
+}
+
+function saveSidePrefs() {
+  remember('board.sideChat', sideChatPrefsText(state.sideChats))
+}
+
+function paneSessionId() {
+  return state.panelSelected?.id ?? selectedCard()?.id ?? null
+}
+
+function showSidePane({ parentId = paneSessionId(), chosen } = {}) {
+  const sc = state.sideChats
+  if (parentId && chosen === null) sc.active.delete(parentId)
+  else if (parentId && chosen) sc.active.set(parentId, chosen)
+  if (parentId) sc.minimized.delete(parentId)
+  state.panel.open = true
+  state.panel.tab = 'sidechats'
+  savePanel()
+  saveSidePrefs()
+  renderFocus()
+  loadSideChats()
+  watchedSideChats().forEach(loadSideChat)
+}
+
+function hideSidePane() {
+  const sc = state.sideChats
+  const parentId = paneSessionId()
+  const r = parentId ? pickSideChat(sc.data?.items ?? [], parentId, sc.active.get(parentId)) : null
+  if (r && !r.closed) sc.minimized.add(parentId)
+  state.panel.open = false
+  savePanel()
+  saveSidePrefs()
+  renderFocus()
+}
+
+function toggleSidePane(parentId = paneSessionId()) {
+  if (sidePanelShown()) return hideSidePane()
+  showSidePane({ parentId })
+  focusSideComposer()
+}
+
+function focusSideComposer() {
+  requestAnimationFrame(() => $('task-panel').querySelector('.scp-foot textarea:not(:disabled)')?.focus())
+}
+
+function openSideChat(r) {
+  const sc = state.sideChats
+  sc.active.set(r.parentId, r.id)
+  sc.minimized.delete(r.parentId)
+  saveSidePrefs()
+  loadSideChat(r.id)
+  if (state.panelSelected?.id !== r.parentId) return openInFocus(r.parentId)
+  renderTaskPanel()
+  focusSideComposer()
+}
+
+function backToSideChats(parentId) {
+  state.sideChats.active.delete(parentId)
+  saveSidePrefs()
+  renderTaskPanel()
+  focusSideComposer()
+}
+
+async function endSideChat(r) {
+  const sc = state.sideChats
+  const result = await postJson('/api/side-chats/close', { id: r.id, closed: true })
+  if (!result.ok) {
+    sc.notes.set(`reply:${r.id}`, result.data.error ?? 'Could not close the side chat')
+    return renderTaskPanel()
+  }
+  sc.active.delete(r.parentId)
+  sc.minimized.delete(r.parentId)
+  state.panel.open = false
+  savePanel()
+  saveSidePrefs()
+  await loadSideChats()
+  state.signature = ''
+  refresh()
+}
+
+function dismissPill(parentId) {
+  state.sideChats.minimized.delete(parentId)
+  saveSidePrefs()
+  renderFocus()
+}
+
+function sidePill(c) {
+  const sc = state.sideChats
+  if (!c || !sc.minimized.has(c.id) || sidePanelShown()) return null
+  const r = pickSideChat(sc.data?.items ?? [], c.id, sc.active.get(c.id))
+  return r && !r.closed ? r : null
+}
+
+const pillWatched = () => state.tab === 'focus' && Boolean(sidePill(state.panelSelected))
+
+function watchedSideChats() {
+  const sc = state.sideChats
+  const parentId = state.panelSelected?.id
+  const id = parentId ? sc.active.get(parentId) : null
+  if (state.tab !== 'focus' || !id) return []
+  return sidePanelShown() || sc.minimized.has(parentId) ? [id] : []
+}
+
+const STATUS_WORDS = { working: 'Working', asking: 'Needs you' }
+
+function statusLead(status, size) {
+  if (status === 'working') return el('span', 'spinner')
+  return icon(status === 'asking' ? 'help-circle' : 'message-circle', { size })
+}
+
+function sidePillNode(c) {
+  const slot = el('div', 'sc-pill')
+  const r = sidePill(c)
+  if (!r) {
+    slot.hidden = true
+    return slot
+  }
+  const status = sideChatStatus(r, state.sideChats.cards.get(r.id))
+  slot.classList.add(status)
+  const show = el('button', 'sc-pill-open')
+  show.type = 'button'
+  show.title = `Show the side chat (${modKey()};)`
+  show.append(statusLead(status, 14), el('span', 'sc-pill-q', r.title), el('span', 'sc-pill-state', STATUS_WORDS[status] ?? relative(r.lastActivityAt)))
+  show.onclick = () => showSidePane({ parentId: c.id })
+  const hide = el('button', 'sc-pill-x')
+  hide.type = 'button'
+  hide.title = 'Hide this. The side chat stays open in the side chat pane.'
+  hide.setAttribute('aria-label', 'Hide the minimized side chat')
+  hide.append(icon('x', { size: 13 }))
+  hide.onclick = () => dismissPill(c.id)
+  slot.append(show, hide)
+  return slot
+}
+
+function paneButton(name, title, onclick) {
+  const b = el('button', 'scp-btn')
+  b.type = 'button'
+  b.title = title
+  b.setAttribute('aria-label', title)
+  b.append(icon(name, { size: 16 }))
+  b.onclick = onclick
+  return b
+}
+
+function sidePaneHead(selected, r) {
+  const head = el('div', 'scp-head')
+  if (r) head.append(paneButton('chevron-left', 'All side chats on this session', () => backToSideChats(selected.id)))
+  const title = el('div', 'scp-title')
+  const name = el('span', 'scp-name')
+  name.append(icon('message-circle', { size: 14 }), text('Side chat'))
+  title.append(name)
+  if (selected) title.append(el('span', 'scp-on', `on ${selected.title}`))
+  const tools = el('div', 'scp-tools')
+  if (r && !state.boardOnly.has(r.id)) {
+    const open = el('a', 'scp-btn')
+    open.href = `claude://code/continue?session=${encodeURIComponent(r.id)}`
+    open.title = 'Open in Claude desktop'
+    open.setAttribute('aria-label', 'Open in Claude desktop')
+    open.append(icon('arrow-up-right', { size: 16 }))
+    tools.append(open)
+  }
+  if (r && !r.closed) tools.append(paneButton('minus', 'Minimize (Esc). It waits in the corner of the chat.', hideSidePane))
+  tools.append(paneButton('x', r && !r.closed ? 'Close this side chat. It moves to Closed; nothing is deleted.' : 'Close the side chat pane', () => (r && !r.closed ? endSideChat(r) : hideSidePane())))
+  head.append(title, tools)
+  return head
+}
+
+const sameDay = (ms) => new Date(ms).toDateString() === new Date().toDateString()
+
+function sideContext(r) {
+  const at = r.createdAt
+  const when = !at ? 'when it started' : sameDay(at) ? clock(at) : new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+  const line = el('div', 'sc-context')
+  line.append(el('span', undefined, `Reads the main chat up to ${when}. Nothing here goes back to it.`))
+  return line
+}
+
+function holder(className, ...parts) {
+  const box = el('div', className)
+  box.append(...parts)
+  return box
+}
+
+function sidePaneFoot(...parts) {
+  const foot = el('div', 'scp-foot')
+  foot.append(...parts)
+  return foot
+}
+
+function sideHint(text) {
+  return el('div', 'scp-hint', text)
+}
+
+function sideChatThread(r) {
   const sc = state.sideChats
   const card = sc.cards.get(r.id)
-  const box = el('div', 'sc-detail')
-  const log = el('div', 'sc-log')
+  const log = el('div', 'sc-log scp-body')
   log.dataset.sc = r.id
+  log.append(sideContext(r))
   const asks = card ? renderAsks(card, () => loadSideChat(r.id)) : null
   if (!card) log.append(sc.failedCards.has(r.id) ? retryNotice('Could not load this side chat.', () => { sc.failedCards.delete(r.id); renderTaskPanel(state.panelSelected); loadSideChat(r.id) }) : el('div', 'tp-note', 'Loading…'))
   else {
@@ -5599,98 +5798,116 @@ function sideChatDetail(r, showParent) {
     if (waiting) log.append(renderMessage({ role: 'user', text: pending.text, pending: true }))
     const working = renderWorking(card)
     if (working) log.append(working)
-    else if (card.run?.state === 'running' && !asks) {
-      const line = el('div', 'working')
-      const inner = el('div', 'working-line')
-      inner.append(el('span', 'pulse'), el('span', 'shimmer', 'Starting…'))
-      line.append(inner)
-      log.append(line)
-    }
+    else if (card.run?.state === 'running' && !asks) log.append(startingLine('Starting…'))
     if (!messages.length && !waiting && !working && !asks && card.run?.state !== 'running') log.append(el('div', 'tp-note', 'No messages yet.'))
     if (['failed', 'stalled'].includes(card.run?.state) && card.run.error) log.append(el('div', 'sc-error', card.run.error))
   }
-  box.append(log)
+  const nodes = [log]
   const queue = card ? renderQueue({ ...card, id: r.id }, () => refreshSideChat(r.id)) : null
-  if (queue) box.append(queue)
-  if (asks) box.append(asks)
+  if (queue) nodes.push(holder('scp-extra', queue))
+  if (asks) nodes.push(holder('scp-extra', asks))
+  if (r.closed) {
+    const reopen = el('button', 'btn', 'Reopen')
+    reopen.type = 'button'
+    reopen.title = 'Move it back to Open'
+    reopen.onclick = () => closeSideChat(r, false)
+    const row = el('div', 'scp-closed')
+    row.append(el('span', undefined, 'This side chat is closed. Nothing was deleted.'), reopen)
+    nodes.push(sidePaneFoot(row))
+    return nodes
+  }
   const running = card?.run?.state === 'running'
   const queued = (card?.queue?.items.length ?? 0) > 0
-  if (!r.closed) {
-    box.append(sideComposer(`reply:${r.id}`, {
-      placeholder: running || queued ? 'Add a message to the queue…' : 'Reply in this side chat…',
-      label: running || queued ? 'Add to the queue' : 'Send in this side chat',
-      onSend: (prompt) => sendSideReply(r, prompt),
-      onStop: running ? () => stopSideChat(r) : null,
-      stopping: Boolean(card?.run?.stopRequested),
-    }))
-  }
-  const actions = el('div', 'sc-actions')
-  const toggle = el('button', 'btn', r.closed ? 'Reopen' : 'Close')
-  toggle.title = r.closed ? 'Move it back to Open' : 'Move it to Closed. Nothing is deleted.'
-  toggle.onclick = () => closeSideChat(r, !r.closed)
-  actions.append(toggle)
-  if (showParent && r.parentTitle) {
-    const go = el('button', 'btn', 'Go to session')
-    go.title = r.parentTitle
-    go.onclick = () => openInFocus(r.parentId)
-    actions.append(go)
-  }
-  actions.append(openLink(r.id))
-  box.append(actions)
-  return box
+  nodes.push(sidePaneFoot(sideComposer(`reply:${r.id}`, {
+    placeholder: running || queued ? 'Add a message to the queue…' : 'Ask a follow-up…',
+    label: running || queued ? 'Add to the queue' : 'Send in this side chat',
+    onSend: (prompt) => sendSideReply(r, prompt),
+    onStop: running ? () => stopSideChat(r) : null,
+    stopping: Boolean(card?.run?.stopRequested),
+  }), sideHint(`Enter to send · Esc to minimize · ${modKey()}; to show or hide`)))
+  return nodes
 }
 
-function sideChatRow(r, showParent) {
-  const sc = state.sideChats
-  const open = sc.open.has(r.id)
-  const row = el('div', `tp-row sc-row${r.running ? ' running' : ''}${open ? ' open' : ''}`)
-  const head = el('button', 'tp-row-head')
-  head.type = 'button'
-  head.setAttribute('aria-expanded', String(open))
-  head.onclick = () => {
-    if (open) sc.open.delete(r.id)
-    else {
-      sc.open.add(r.id)
-      loadSideChat(r.id)
-    }
-    renderTaskPanel()
-  }
-  const title = el('span', 'tp-row-title')
-  title.append(el('span', 'tp-row-name', r.title))
-  const sub = [showParent ? r.parentTitle : null, r.source === 'board' ? 'started on the board' : 'from Claude desktop'].filter(Boolean)
-  title.append(el('span', 'tp-row-session', sub.join(' · ')))
-  head.append(icon(open ? 'chevron-down' : 'chevron-right', { size: 14 }), title)
-  if (sc.cards.get(r.id)?.run?.pending?.length) {
-    const asking = el('span', 'sc-live sc-asking')
-    asking.append(icon('help-circle', { size: 13 }), text('Needs you'))
-    head.append(asking)
-  } else if (r.running) {
-    const live = el('span', 'sc-live')
-    live.append(el('span', 'spinner'), text('Working'))
-    head.append(live)
-  } else head.append(el('span', 'tp-status', relative(r.lastActivityAt)))
-  row.append(head)
-  if (open) row.append(sideChatDetail(r, showParent))
-  return row
+function startingLine(label) {
+  const line = el('div', 'working')
+  const inner = el('div', 'working-line')
+  inner.append(el('span', 'pulse'), el('span', 'shimmer', label))
+  line.append(inner)
+  return line
 }
 
-function sideChatsBody(selected, sessionId) {
+function sideChatItem(r, showParent) {
+  const status = sideChatStatus(r, state.sideChats.cards.get(r.id))
+  const b = el('button', `scp-item ${status}`)
+  b.type = 'button'
+  const lead = el('span', 'scp-item-lead')
+  lead.append(statusLead(status, 13))
+  const main = el('span', 'scp-item-main')
+  const meta = [showParent ? r.parentTitle : null, STATUS_WORDS[status] ?? relative(r.lastActivityAt), r.source === 'board' ? 'started on the board' : 'from Claude desktop'].filter(Boolean)
+  main.append(el('span', 'scp-item-q', r.title), el('span', 'scp-item-meta', meta.join(' · ')))
+  b.append(lead, main)
+  b.onclick = () => openSideChat(r)
+  return b
+}
+
+function sideChatList(selected, items) {
   const sc = state.sideChats
+  const all = sc.scope === 'all'
+  const { open, closed } = sideChatGroups(items, all ? null : selected.id)
   const frag = document.createDocumentFragment()
-  const { open, closed } = sideChatGroups(sc.data?.items ?? [], sessionId)
-  if (sessionId && selected) {
-    frag.append(sideComposer(`new:${selected.id}`, { placeholder: 'Ask a side question…', label: 'Start a side chat', busy: sc.starting.has(selected.id), onSend: (prompt) => startSideChat(selected, prompt) }))
-    frag.append(el('div', 'tp-note sc-hint', 'Runs on a copy of this conversation, so the main chat does not change.'))
+  const head = el('div', 'scp-list-head')
+  const seg = el('div', 'seg')
+  for (const [key, label] of [['session', 'This session'], ['all', 'All']]) {
+    const b = el('button', undefined, label)
+    b.type = 'button'
+    b.setAttribute('aria-pressed', String(sc.scope === key))
+    b.onclick = () => { sc.scope = key; saveSidePrefs(); renderTaskPanel() }
+    seg.append(b)
   }
-  frag.append(panelSection('Open', open.length))
-  if (open.length) frag.append(...open.map((r) => sideChatRow(r, !sessionId)))
-  else frag.append(panelEmpty(sessionId ? 'No side chats on this session yet.' : 'No open side chats.'))
+  head.append(el('span', 'scp-list-title', 'Earlier side chats'), seg)
+  frag.append(head)
+  if (open.length) frag.append(...open.map((r) => sideChatItem(r, all)))
+  else frag.append(panelEmpty(all ? 'No open side chats.' : 'None open on this session.'))
   if (closed.length) {
     const shown = sc.closedOpen
     frag.append(panelSection('Closed', closed.length, { toggle: () => { sc.closedOpen = !shown; renderTaskPanel() }, open: shown }))
-    if (shown) frag.append(...closed.map((r) => sideChatRow(r, !sessionId)))
+    if (shown) frag.append(...closed.map((r) => sideChatItem(r, all)))
   }
   return frag
+}
+
+function sideChatHome(selected, items) {
+  const sc = state.sideChats
+  if (!selected) return [holder('scp-body scp-home', panelEmpty('Pick a session to ask a side question about it.'))]
+  const key = `new:${selected.id}`
+  const starting = sc.starting.get(selected.id)
+  const composer = sideComposer(key, { placeholder: 'Ask a side question…', label: 'Start a side chat', busy: Boolean(starting), onSend: (prompt) => startSideChat(selected, prompt) })
+  const foot = sidePaneFoot(composer, sideHint(`Enter to send · Esc to close · ${modKey()}; to show or hide`))
+  if (starting) {
+    const log = el('div', 'sc-log scp-body')
+    log.append(sideContext({ createdAt: starting.at }), renderMessage({ role: 'user', text: starting.text, pending: true }), startingLine('Starting a side chat on a copy of this conversation…'))
+    return [log, foot]
+  }
+  const body = el('div', 'scp-body scp-home')
+  const intro = el('div', 'scp-intro')
+  const mark = el('span', 'scp-mark')
+  mark.append(icon('message-circle', { size: 18 }))
+  intro.append(mark, el('div', 'scp-intro-title', 'Ask a side question'), el('p', 'scp-intro-text', 'Claude reads this conversation up to now. Nothing you ask here is added to it, so the main chat stays on track.'))
+  body.append(intro)
+  if (items.length) body.append(sideChatList(selected, items))
+  return [body, foot]
+}
+
+function sideChatPane(selected) {
+  const sc = state.sideChats
+  const items = sc.data?.items ?? []
+  const r = selected ? pickSideChat(items, selected.id, sc.active.get(selected.id)) : null
+  const head = sidePaneHead(selected, r)
+  if (!sc.data) {
+    const wait = sc.failed ? retryNotice('Could not load the side chats.', () => { sc.failed = false; renderTaskPanel(); loadSideChats() }) : panelEmpty('Loading…')
+    return [head, holder('scp-body scp-home', wait)]
+  }
+  return [head, ...(r ? sideChatThread(r) : sideChatHome(selected, items))]
 }
 
 async function loadSideChats() {
@@ -5699,6 +5916,7 @@ async function loadSideChats() {
     state.sideChats.failed = false
     state.sideChats.at = Date.now()
     renderTaskPanel()
+    if (pillWatched()) renderFocus()
   } catch {
     if (!state.sideChats.data && !state.sideChats.failed) {
       state.sideChats.failed = true
@@ -5734,6 +5952,7 @@ async function loadSideChat(id) {
   }
   sc.loading.delete(id)
   if (changed) renderTaskPanel()
+  if (changed && pillWatched()) renderFocus()
 }
 
 const sidePanelShown = () => state.tab === 'focus' && state.panel.open && state.panel.tab === 'sidechats'
@@ -5744,10 +5963,11 @@ function sideChatLive(id) {
 }
 
 function pollSideChats() {
-  if (!sidePanelShown()) return
+  const watched = watchedSideChats()
+  if (!sidePanelShown() && !watched.length) return
   const sc = state.sideChats
   if (Date.now() - sc.at > 4000) loadSideChats()
-  for (const id of sc.open) {
+  for (const id of watched) {
     if (Date.now() - (sc.fetched.get(id) ?? 0) > (sideChatLive(id) ? 1000 : 15_000)) loadSideChat(id)
   }
 }
@@ -5759,8 +5979,8 @@ function sideBurst() {
   let ticks = 0
   sideBurstTimer = setInterval(() => {
     ticks += 1
-    const live = [...state.sideChats.open].filter(sideChatLive)
-    if (ticks > 150 || !live.length || !sidePanelShown()) return clearInterval(sideBurstTimer)
+    const live = watchedSideChats().filter(sideChatLive)
+    if (ticks > 150 || !live.length) return clearInterval(sideBurstTimer)
     live.forEach(loadSideChat)
     if (ticks % 3 === 0) loadSideChats()
   }, 1200)
@@ -5773,18 +5993,19 @@ function renderTaskPanel(selected = state.panelSelected) {
   panel.hidden = !open
   if (!open) return
   hideTip()
-  const keepScroll = panel.querySelector('.tp-body')?.scrollTop ?? 0
+  const side = state.panel.tab === 'sidechats'
+  panel.classList.toggle('side-pane', side)
+  if (side) return mountPanel(panel, sideChatPane(selected))
   const sessionId = panelSession(selected)
   const mine = (items) => (sessionId ? items.filter((item) => item.sessionId === sessionId) : items)
   const tasks = mine(state.background.data?.tasks ?? [])
   const loops = mine(state.loops.data?.loops ?? [])
   const running = tasks.filter((task) => task.status === 'running').length
   const activeLoops = loops.filter((r) => r.status !== 'ended').length
-  const openSides = sideChatGroups(state.sideChats.data?.items ?? [], sessionId).open.length
 
   const head = el('div', 'tp-head')
   const tabs = el('div', 'tp-tabs')
-  for (const [key, label, count] of [['details', 'Details', 0], ['background', 'Background', running], ['loops', 'Loops', activeLoops], ['sidechats', 'Side chats', openSides]]) {
+  for (const [key, label, count] of [['details', 'Details', 0], ['background', 'Background', running], ['loops', 'Loops', activeLoops]]) {
     const b = el('button', undefined, label)
     b.type = 'button'
     if (count) b.append(el('span', 'n', String(count)))
@@ -5812,18 +6033,24 @@ function renderTaskPanel(selected = state.panelSelected) {
 
   const body = el('div', 'tp-body')
   const tab = state.panel.tab
-  const loaded = tab === 'details' ? true : tab === 'background' ? state.background.data : tab === 'loops' ? state.loops.data : state.sideChats.data
-  const retries = { background: [state.background, loadBackground, 'background tasks'], loops: [state.loops, loadLoops, 'loops'], sidechats: [state.sideChats, loadSideChats, 'side chats'] }[tab]
+  const loaded = tab === 'details' ? true : tab === 'background' ? state.background.data : state.loops.data
+  const retries = { background: [state.background, loadBackground, 'background tasks'], loops: [state.loops, loadLoops, 'loops'] }[tab]
   if (!loaded && retries?.[0].failed) body.append(retryNotice(`Could not load the ${retries[2]}.`, () => { retries[0].failed = false; renderTaskPanel(selected); retries[1]() }))
   else if (!loaded) body.append(panelEmpty('Loading…'))
-  else body.append(tab === 'details' ? detailsBody(selected) : tab === 'background' ? backgroundBody(tasks, !sessionId) : tab === 'loops' ? loopsBody(loops, !sessionId) : sideChatsBody(selected, sessionId))
+  else body.append(tab === 'details' ? detailsBody(selected) : tab === 'background' ? backgroundBody(tasks, !sessionId) : loopsBody(loops, !sessionId))
+  mountPanel(panel, tab === 'details' ? [head, body] : [head, scope, body])
+}
+
+function mountPanel(panel, nodes) {
+  const keepScroll = panel.querySelector('.tp-body, .scp-home')?.scrollTop ?? 0
   const focused = document.activeElement
   const keep = panel.contains(focused) ? focused.dataset?.keep : null
   const caret = keep && 'selectionStart' in focused ? [focused.selectionStart, focused.selectionEnd] : null
   const logs = new Map([...panel.querySelectorAll('.sc-log')].map((log) => [log.dataset.sc, { top: log.scrollTop, stick: log.scrollHeight - log.clientHeight - log.scrollTop < 40 }]))
   const outs = new Map([...panel.querySelectorAll('.tp-out')].map((out) => [out.dataset.tp, { top: out.scrollTop, stick: out.scrollHeight - out.clientHeight - out.scrollTop < 40 }]))
-  panel.replaceChildren(...(tab === 'details' ? [head, body] : [head, scope, body]))
-  body.scrollTop = keepScroll
+  panel.replaceChildren(...nodes)
+  const body = panel.querySelector('.tp-body, .scp-home')
+  if (body) body.scrollTop = keepScroll
   for (const out of panel.querySelectorAll('.tp-out')) {
     const was = outs.get(out.dataset.tp)
     if (was) out.scrollTop = was.stick ? out.scrollHeight : was.top
@@ -5891,7 +6118,7 @@ function loadTaskData() {
   loadBackground()
   loadLoops()
   loadSideChats()
-  state.sideChats.open.forEach(loadSideChat)
+  watchedSideChats().forEach(loadSideChat)
 }
 
 const usageRequest = latestOnly()
@@ -6507,8 +6734,13 @@ document.addEventListener('keydown', (event) => {
   if (document.querySelector('dialog.lightbox')) return
   if (event.key === 'Escape' && state.historyOpen) { setHistoryOpen(false); return }
   if (state.tab !== 'focus' || $('broadcast').open) return
+  if (event.key === ';' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+    event.preventDefault()
+    return void toggleSidePane()
+  }
   const typing = event.target.closest?.('input, textarea, select, [contenteditable]')
   if (event.key === 'Escape') {
+    if (sidePanelShown() && event.target.closest?.('#task-panel')) return void hideSidePane()
     if (state.draft) return void closeNewChat()
     const current = selectedCard()
     if (current && uiOf(current.id).popover) { uiOf(current.id).popover = null; renderFocus() }
