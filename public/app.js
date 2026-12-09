@@ -7,7 +7,7 @@ import { listOps, phaseLabel } from './patch.js'
 import { warmthOf, warmthTip } from './warmth.js'
 import { quickReplies, stalledFor, lastAssistantText, chipShortcutIndex } from './quickreply.js'
 import { overlapFor, commitOnlyPrompt, relativeTo } from './overlapwarn.js'
-import { workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, reviewOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, labelAction, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, mrsPollMs, failedCiBabysitTargets, pingDueTargets } from './mrs.js'
+import { workingCount, mrsHref, pickedMrs, viewShowing, mergeMrs, visibleMrs, tempCounts, mrTemperature, mrWarmthTip, fixOffered, reviewOffered, startOutcome, folderName, babysitView, babysitOffered, babysitFocusId, babysitStoppable, replyPlanOffered, withMrReference, deployOffered, deployView, deployFocusId, refreshStatus, mrsPollMs, failedCiBabysitTargets, pingDueTargets } from './mrs.js'
 import { diffLoops, withoutTickFinishes, untilLabel, countdownLabel, spanLabel as shortSpan, loopTip, statusTip, byLatestEnded, diffBackground, diffDetached } from './loops.js'
 import { SCOPE_FILTERS, SKILL_SORTS, dailyUses, dayKeys, scopeLabel, skillCounts, skillTemperature, skillTip, summarize, usesInRange, visibleSkills } from './skills.js'
 import { attachTip, hideTip } from './tip.js'
@@ -3904,13 +3904,16 @@ function mrStarButton(mr) {
   return b
 }
 
-async function addMrLabel(mr, { label, text }, button) {
+const MR_LABEL_ACTIONS = { approved: 'Ready to merge', 'no-reviewer': 'Ready for review' }
+const MR_LABEL_PRESENT = { 'Ready to merge': /^ready to (merge|deploy)$/i, 'Ready for review': /^ready (to|for) review$/i }
+
+async function addMrLabel(mr, label, button) {
   button.disabled = true
   button.textContent = 'Adding…'
   const { ok, data } = await postJson('/api/mrs/label', { url: mr.url, label })
   if (!ok) {
     button.disabled = false
-    button.textContent = text
+    button.textContent = `Add ${label}`
     button.title = data.error ?? 'Could not add the label'
     return
   }
@@ -4159,10 +4162,9 @@ function mrVerdict(mr) {
   if (mr.role === 'authored' && !mr.mergedAt && !mr.approved && mr.approvalsGiven > 0 && mr.approvalsGiven < mr.approvalsRequired) {
     box.append(el('span', 'mr-badge info', `${mr.approvalsGiven}/${mr.approvalsRequired} approved`))
   }
-  const action = labelAction(mr)
-  if (action) {
-    const button = el('button', 'btn mr-add-ready', action.text)
-    button.title = `Add the "${action.label}" label on GitLab`
+  const action = mr.role === 'authored' ? MR_LABEL_ACTIONS[mr.verdict.code] : null
+  if (action && !mr.labels?.some((label) => MR_LABEL_PRESENT[action].test(label))) {
+    const button = el('button', 'btn mr-add-ready', `Add ${action}`)
     button.onclick = () => addMrLabel(mr, action, button)
     box.append(button)
   }
