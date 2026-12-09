@@ -1543,18 +1543,25 @@ async function createSchedule(c, box) {
 const COMMANDS_TTL_MS = 60_000
 const COMMANDS_RETRY_MS = 3_000
 
+const COMMANDS_PENDING_MS = 2_000
+
 async function loadCommands(id, query = `id=${encodeURIComponent(id)}`) {
   const known = state.commands.get(id)
   if (known && (known.loading || Date.now() - known.at < COMMANDS_TTL_MS)) return
   state.commands.set(id, { items: known?.items ?? null, loading: true, at: Date.now() })
   let items = known?.items ?? null
   let at = Date.now()
+  let pending = false
   try {
-    items = (await getJson(`/api/commands?${query}`)).items ?? []
+    const result = await getJson(`/api/commands?${query}`)
+    items = result.items ?? []
+    pending = Boolean(result.pending)
   } catch {
     at -= COMMANDS_TTL_MS - COMMANDS_RETRY_MS
   }
+  if (pending) at -= COMMANDS_TTL_MS - COMMANDS_PENDING_MS + 100
   state.commands.set(id, { items, loading: false, at })
+  if (pending) setTimeout(() => loadCommands(id, query), COMMANDS_PENDING_MS)
   if (id.startsWith('folder:')) syncScheduleSlash()
   else resyncSlash(id)
 }

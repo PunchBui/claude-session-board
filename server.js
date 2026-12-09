@@ -1301,26 +1301,31 @@ async function knownFolders() {
 const commandCache = new Map()
 const probeCache = new Map()
 const PROBE_TTL_MS = 10 * 60_000
+const PROBE_WAIT_MS = 400
 const MAX_PROBE_CACHE = 50
 const MAX_COMMAND_CACHE = 50
 
-function probedFor(cwd) {
+function startProbe(cwd) {
   const hit = probeCache.get(cwd)
-  if (hit && Date.now() - hit.at < PROBE_TTL_MS) return hit.names
-  const names = probeSlashCommands({ bin: CLAUDE_BIN, cwd: cwd ?? homedir(), env: spawnEnv }).then((found) => {
-    if (!found) probeCache.delete(cwd)
+  if (hit && Date.now() - hit.at < PROBE_TTL_MS) return hit
+  const entry = { at: Date.now(), names: undefined }
+  entry.promise = probeSlashCommands({ bin: CLAUDE_BIN, cwd: cwd ?? homedir(), env: spawnEnv }).then((found) => {
+    entry.names = found
+    if (!found && probeCache.get(cwd) === entry) probeCache.delete(cwd)
     return found
   })
-  setBounded(probeCache, cwd, { at: Date.now(), names }, MAX_PROBE_CACHE)
-  return names
+  setBounded(probeCache, cwd, entry, MAX_PROBE_CACHE)
+  return entry
 }
 
 async function commandsFor(cwd) {
   const hit = commandCache.get(cwd)
-  if (hit && Date.now() - hit.at < 30_000) return hit.items
-  const items = await listCommands({ cwd, home: CLAUDE_HOME, probed: await probedFor(cwd) })
-  setBounded(commandCache, cwd, { at: Date.now(), items }, MAX_COMMAND_CACHE)
-  return items
+  if (hit && Date.now() - hit.at < 30_000) return { items: hit.items, pending: false }
+  const probe = startProbe(cwd)
+  const settled = await Promise.race([probe.promise.then(() => true), new Promise((resolve) => setTimeout(resolve, PROBE_WAIT_MS, false))])
+  const items = await listCommands({ cwd, home: CLAUDE_HOME, probed: settled ? (probe.names ?? null) : null })
+  if (settled) setBounded(commandCache, cwd, { at: Date.now(), items }, MAX_COMMAND_CACHE)
+  return { items, pending: !settled }
 }
 const findRaw = async (id) => {
   if (!SESSION_ID.test(id ?? '')) return null
@@ -1992,11 +1997,11 @@ const getRoutes = {
       if (!validFolderPath(folder)) return json(res, 400, { error: 'bad folder' })
       const browser = Boolean(req.headers.origin || req.headers['sec-fetch-site'])
       if (!folderAllowed(folder, { browser, known: await knownFolders() })) return json(res, 403, { error: 'unknown folder' })
-      return json(res, 200, { items: await commandsFor(folder) })
+      return json(res, 200, await commandsFor(folder))
     }
     const raw = await findRaw(url.searchParams.get('id'))
     if (!raw) return json(res, 404, { error: 'session not found' })
-    return json(res, 200, { items: await commandsFor(raw.cwd ?? raw.originCwd ?? null) })
+    return json(res, 200, await commandsFor(raw.cwd ?? raw.originCwd ?? null))
   },
   async '/api/search'(url, res) {
     const q = (url.searchParams.get('q') ?? '').slice(0, 200)
