@@ -26,7 +26,7 @@ import { coalesce } from './coalesce.js'
 import { createFlowView } from './flowview.js'
 import { createExperimentsView } from './experimentsview.js'
 import { renderWidget, installWidgetHost } from './widgets.js'
-import { freshCommand, sideCommand } from './slash.js'
+import { applySlash, freshCommand, sideCommand, slashToken } from './slash.js'
 import { latestOnly, forcedRerun, polledPane, broadcastState, defaultTicked, differs, navigationMode, BROADCAST_LIMIT } from './guards.js'
 
 const ROUTES = { '/': 'all', '/focus': 'focus', '/loops': 'focus', '/background': 'focus', '/mrs': 'mrs', '/flow': 'flow', '/search': 'search', '/usage': 'usage', '/skills': 'skills', '/schedule': 'schedule', '/experiments': 'experiments' }
@@ -1567,11 +1567,12 @@ async function loadCommands(id, query = `id=${encodeURIComponent(id)}`) {
   else resyncSlash(id)
 }
 
-function slashMatches(id, value) {
-  if (!value.startsWith('/') || /\s/.test(value)) return null
+function slashMatches(id, value, caret = value.length) {
+  const token = slashToken(value, caret)
+  if (!token) return null
   const items = state.commands.get(id)?.items
   if (!items) return null
-  const query = value.slice(1).toLowerCase()
+  const query = token.query.toLowerCase()
   const starts = []
   const contains = []
   for (const item of items) {
@@ -1583,20 +1584,22 @@ function slashMatches(id, value) {
 }
 
 function acceptSlash(id, box, item) {
-  const next = `/${item.name} `
-  box.value = next
-  state.drafts.set(id, next)
+  const token = slashToken(box.value, box.selectionStart)
+  const next = token ? applySlash(box.value, token, item.name) : { value: `/${item.name} `, caret: item.name.length + 2 }
+  box.value = next.value
+  state.drafts.set(id, next.value)
   autosize(box)
   box.focus()
-  box.setSelectionRange(next.length, next.length)
+  box.setSelectionRange(next.caret, next.caret)
   resyncSlash(id)
 }
 
 function syncSlash(id, dock, box) {
   dock.querySelector('.slash-menu')?.remove()
   const ui = uiOf(id)
-  if (box.value.startsWith('/') && !state.commands.get(id)?.items) loadCommands(id)
-  const matches = ui.slashDismissed === box.value ? null : slashMatches(id, box.value)
+  const dismissKey = `${box.value}@${box.selectionStart}`
+  if (slashToken(box.value, box.selectionStart) && !state.commands.get(id)?.items) loadCommands(id)
+  const matches = ui.slashDismissed === dismissKey ? null : slashMatches(id, box.value, box.selectionStart)
   ui.slashItems = matches ?? []
   if (!matches?.length) return
   ui.slashIndex = Math.min(ui.slashIndex ?? 0, matches.length - 1)
@@ -1843,6 +1846,10 @@ function renderComposer(c) {
     autosize(box)
     syncSlash(c.id, dock, box)
   }
+  box.onclick = () => syncSlash(c.id, dock, box)
+  box.onkeyup = (event) => {
+    if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) syncSlash(c.id, dock, box)
+  }
   box.onkeydown = (event) => {
     const shortcut = chipShortcutIndex(event, dock.querySelectorAll('.quick-reply:not(:disabled)').length)
     if (shortcut >= 0) {
@@ -1861,7 +1868,7 @@ function renderComposer(c) {
         return
       }
       const chosen = options[ui.slashIndex]
-      const typedInFull = box.value === `/${chosen.name}`
+      const typedInFull = slashToken(box.value, box.selectionStart)?.query === chosen.name
       if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !typedInFull)) {
         event.preventDefault()
         acceptSlash(c.id, box, chosen)
@@ -1870,7 +1877,7 @@ function renderComposer(c) {
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        ui.slashDismissed = box.value
+        ui.slashDismissed = `${box.value}@${box.selectionStart}`
         syncSlash(c.id, dock, box)
         return
       }
@@ -4744,7 +4751,11 @@ function buildScheduleForm() {
   form.append(f.name, pick, when, opts, composerBox, foot)
   form.onsubmit = (event) => { event.preventDefault(); saveSchedule() }
   f.prompt.oninput = () => { sched.slashIndex = 0; sched.slashDismissed = null; syncScheduleSlash() }
-  f.prompt.onfocus = () => { if (f.prompt.value.startsWith('/')) syncScheduleSlash() }
+  f.prompt.onfocus = () => syncScheduleSlash()
+  f.prompt.onclick = () => syncScheduleSlash()
+  f.prompt.onkeyup = (event) => {
+    if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) syncScheduleSlash()
+  }
   f.prompt.onblur = () => sched.menu?.remove()
   f.folder.addEventListener('change', () => { sched.menu?.remove(); syncScheduleSlash() })
   f.prompt.onkeydown = (event) => {
@@ -4756,13 +4767,13 @@ function buildScheduleForm() {
         return void syncScheduleSlash()
       }
       const chosen = options[sched.slashIndex]
-      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && !event.isComposing && f.prompt.value !== `/${chosen.name}`)) {
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && !event.isComposing && slashToken(f.prompt.value, f.prompt.selectionStart)?.query !== chosen.name)) {
         event.preventDefault()
         return void acceptScheduleSlash(chosen)
       }
       if (event.key === 'Escape') {
         event.preventDefault()
-        sched.slashDismissed = f.prompt.value
+        sched.slashDismissed = `${f.prompt.value}@${f.prompt.selectionStart}`
         return void syncScheduleSlash()
       }
     }
@@ -4783,9 +4794,9 @@ function syncScheduleSlash() {
   const f = sched.fields
   const key = scheduleCommandKey()
   sched.slashItems = []
-  if (!key || !f.prompt || !f.prompt.value.startsWith('/') || document.activeElement !== f.prompt) return
+  if (!key || !f.prompt || !slashToken(f.prompt.value, f.prompt.selectionStart) || document.activeElement !== f.prompt) return
   if (!state.commands.get(key)?.items) loadCommands(key, `folder=${encodeURIComponent(f.folder.value)}`)
-  const matches = sched.slashDismissed === f.prompt.value ? null : slashMatches(key, f.prompt.value)
+  const matches = sched.slashDismissed === `${f.prompt.value}@${f.prompt.selectionStart}` ? null : slashMatches(key, f.prompt.value, f.prompt.selectionStart)
   if (!matches?.length) return
   sched.slashItems = matches
   sched.slashIndex = Math.min(sched.slashIndex ?? 0, matches.length - 1)
@@ -4808,8 +4819,10 @@ function syncScheduleSlash() {
 
 function acceptScheduleSlash(item) {
   const box = sched.fields.prompt
-  box.value = `/${item.name} `
-  box.setSelectionRange(box.value.length, box.value.length)
+  const token = slashToken(box.value, box.selectionStart)
+  const next = token ? applySlash(box.value, token, item.name) : { value: `/${item.name} `, caret: item.name.length + 2 }
+  box.value = next.value
+  box.setSelectionRange(next.caret, next.caret)
   sched.slashDismissed = null
   syncScheduleSlash()
 }
