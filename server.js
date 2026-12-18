@@ -236,12 +236,18 @@ function keepTitle(raw) {
   return raw
 }
 
+const sessionFileCache = new Map()
+const sessionFileSignature = async (file) => {
+  const info = await stat(file)
+  return `${info.mtimeMs}:${info.size}`
+}
+
 async function readDesktopRead() {
   const listed = await readdir(SESSIONS_DIR).then(() => true, (error) => error.code === 'ENOENT')
   if (!listed) return { raws: [], complete: false }
   const files = await findSessionFiles(SESSIONS_DIR)
-  const { raws, complete } = await readSessionFiles(files, (file) => readFile(file, 'utf8'))
-  return { raws: raws.map(keepTitle), complete }
+  const { raws, complete } = await readSessionFiles(files, (file) => readFile(file, 'utf8'), { cache: sessionFileCache, signatureOf: sessionFileSignature })
+  return { raws: raws.map((raw) => keepTitle({ ...raw })), complete }
 }
 
 const readDesktopRaws = async () => (await readDesktopRead()).raws

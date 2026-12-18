@@ -27,3 +27,24 @@ test('a file without a session id is skipped without making the read incomplete'
   assert.equal(result.raws.length, 1)
   assert.equal(result.complete, true)
 })
+
+test('an unchanged file is parsed once and a changed or removed file is re-read or dropped', async () => {
+  const cache = new Map()
+  let reads = 0
+  let version = 'v1'
+  const counted = async () => { reads += 1; return '{"sessionId":"s1"}' }
+  const options = { cache, signatureOf: async () => version }
+  await readSessionFiles(['a'], counted, options)
+  await readSessionFiles(['a'], counted, options)
+  assert.equal(reads, 1)
+  version = 'v2'
+  await readSessionFiles(['a'], counted, options)
+  assert.equal(reads, 2)
+  await readSessionFiles([], counted, options)
+  assert.equal(cache.size, 0)
+})
+
+test('a file whose signature cannot be read makes the read incomplete', async () => {
+  const result = await readSessionFiles(['a'], read, { cache: new Map(), signatureOf: async () => { throw new Error('ENOENT') } })
+  assert.equal(result.complete, false)
+})
