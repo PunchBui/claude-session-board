@@ -26,6 +26,9 @@ test('month grid is six Sunday-first weeks and events group by day', () => {
 test('labels', () => {
   assert.equal(modelLabel(null), 'Default')
   assert.equal(modelLabel('opus'), 'Opus')
+  assert.equal(modelLabel('claude-opus-5-6'), 'Opus 5.6')
+  assert.equal(modelLabel('claude-sonnet-5-6'), 'Sonnet 5.6')
+  assert.equal(modelLabel('claude-haiku-4-5-20251001'), 'Claude-haiku-4-5-20251001')
   assert.equal(effortLabel('xhigh'), 'Extra high')
 })
 

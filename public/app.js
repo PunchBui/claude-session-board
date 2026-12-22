@@ -3204,7 +3204,7 @@ const draftFolder = () => draft.select.value
 
 // Settings a board session can start with, as `claude` flags. '' leaves the CLI / board default.
 const NEW_OPTIONS = [
-  ['model', 'Model', [['', 'Default'], ['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']]],
+  ['model', 'Model', [['', 'Default'], ['fable', 'Fable'], ['opus', 'Opus'], ['claude-opus-5-6', 'Opus 5.6'], ['sonnet', 'Sonnet'], ['claude-sonnet-5-6', 'Sonnet 5.6'], ['haiku', 'Haiku']]],
   ['effort', 'Effort', [['', 'Default'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']]],
   ['chrome', 'Chrome', [['', 'Off'], ['on', 'On (Claude in Chrome)']]],
   ['permissionMode', 'Permissions', [['', 'Board default'], ['manual', 'Ask (denies in headless)'], ['acceptEdits', 'Accept edits'], ['plan', 'Plan mode'], ['auto', 'Auto'], ['dontAsk', "Don't ask"], ['bypassPermissions', 'Bypass permissions']]],
